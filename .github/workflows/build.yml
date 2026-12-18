@@ -41,10 +41,23 @@ jobs:
           cp tools/bin/uv References.py test_reference.py "$helper/"
           cp Prepare.command "$helper/Prepare References.command"
           chmod 755 "$helper/"{uv,*.command}
-          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.6.1 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --analyze --root staging components.plist
+          python3 - <<'PYTHON'
+          import plistlib
+          from pathlib import Path
+          path = Path("components.plist")
+          bundles = plistlib.loads(path.read_bytes())
+          for bundle in bundles:
+              print(bundle["RootRelativeBundlePath"])
+              bundle["BundleIsRelocatable"] = False
+          path.write_bytes(plistlib.dumps(bundles))
+          PYTHON
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.6.1 --install-location / "BA Mix Scope.pkg"
       - name: Install and validate Intel AU
         run: |
           sudo installer -pkg "BA Mix Scope.pkg" -target /
+          test -x "/Applications/BA Mix Scope/Prepare References.command"
+          codesign --verify --strict "/Applications/BA Reference Manager.app"
           "/Applications/BA Reference Manager.app/Contents/MacOS/Manager" --test
           killall -9 AudioComponentRegistrar || true
           sleep 3
