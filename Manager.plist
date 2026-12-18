@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>Manager</string>
 <key>CFBundleName</key><string>BA Reference Manager</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>8</string>
-<key>CFBundleShortVersionString</key><string>0.7.0</string>
+<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>0.7.1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSAudioCaptureUsageDescription</key><string>Record permitted system playback for local reference analysis.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Access system audio for reference analysis. No screen images are saved.</string>

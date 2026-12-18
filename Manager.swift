@@ -144,6 +144,16 @@ func selfTest() throws {
     private var clock: Timer?
     private var captureDir: URL?
     private var stopInFlight = false
+    private var cancelStart = false
+    private var activity:NSObjectProtocol?
+    func closeCaptureWindow(){
+        cancelStart = true
+        if recording {stopCapture(discard:true)}
+    }
+    private func endActivity(){
+        if let token = activity {ProcessInfo.processInfo.endActivity(token)}
+        activity = nil
+    }
     private var started = Date()
     var progress: Timer?
     private func eraseCapture() {
@@ -156,6 +166,7 @@ func selfTest() throws {
     }
     func startCapture() {
         guard !busy else {return}
+        cancelStart = false
         let token = UUID()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("BA-Capture-"+token.uuidString)
         let title = captureName.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -168,6 +179,14 @@ func selfTest() throws {
                 captureDir = dir
                 UserDefaults.standard.set(token.uuidString,forKey:"pendingCapture")
                 try await recorder.start()
+                if cancelStart {
+                    _ = await recorder.stop()
+                    eraseCapture()
+                    busy = false
+                    message = "Capture cancelled."
+                    return
+                }
+                activity = ProcessInfo.processInfo.beginActivity(options:[.idleSystemSleepDisabled,.userInitiated],reason:"Capturing reference audio")
                 capture = recorder
                 recording = true
                 indicator = "Waiting for playback"
@@ -197,6 +216,7 @@ func selfTest() throws {
         indicator = "Stopping…"
         Task {
             let files = await recorder.stop()
+            endActivity()
             stopInFlight = false
             recording = false
             capture = nil
@@ -210,6 +230,7 @@ func selfTest() throws {
         }
     }
     func quitCleanup(){
+        endActivity()
         clock?.invalidate()
         eraseCapture()
     }
@@ -422,8 +443,8 @@ struct Content: View {
             exit(0)
         }
     }
-    var body: some Scene {WindowGroup {Content(model:model)
+    var body: some Scene {Window("BA Reference Manager",id:"library") {Content(model:model)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.quitCleanup()}
-        .onDisappear {if model.recording {model.stopCapture(discard:true)}}
+        .onDisappear {model.closeCaptureWindow()}
     }}
 }

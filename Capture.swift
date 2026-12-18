@@ -131,6 +131,9 @@ final class SystemCapture:NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async {self.problem = error.localizedDescription}
     }
     func stream(_ stream:SCStream,didOutputSampleBuffer sample:CMSampleBuffer,of type:SCStreamOutputType){
+        accept(sample,type)
+    }
+    func accept(_ sample:CMSampleBuffer,_ type:SCStreamOutputType){
         guard type == .audio, problem == nil, !writer.finished, sample.isValid,
               sample.numSamples > 0, let desc = sample.formatDescription else {return}
         do {
@@ -175,18 +178,40 @@ func captureTest(_ directory:URL) throws {
     }
     let first = packet(440), second = packet(110), quiet = packet(0)
     let playlist = SegmentWriter(directory,"Test/playlist",true)
+    let source = SystemCapture(playlist)
+    // Exercise the same Core Media conversion used by the stream delegate.
+    func transfer(_ buffer:AVAudioPCMBuffer, _ blocks:Int) throws {
+        var sample:CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration:CMTime(value:1,timescale:48000),presentationTimeStamp:.zero,decodeTimeStamp:.invalid)
+        let status = CMSampleBufferCreate(allocator:kCFAllocatorDefault,dataBuffer:nil,dataReady:false,
+            makeDataReadyCallback:nil,refcon:nil,formatDescription:buffer.format.formatDescription,
+            sampleCount:Int(buffer.frameLength),sampleTimingEntryCount:1,sampleTimingArray:&timing,
+            sampleSizeEntryCount:0,sampleSizeArray:nil,sampleBufferOut:&sample)
+        guard status == noErr, let packet = sample,
+              CMSampleBufferSetDataBufferFromAudioBufferList(packet,blockBufferAllocator:kCFAllocatorDefault,
+                  blockBufferMemoryAllocator:kCFAllocatorDefault,flags:0,bufferList:buffer.audioBufferList) == noErr,
+              CMSampleBufferSetDataReady(packet) == noErr else {throw CaptureError.format}
+        for _ in 0..<blocks {source.accept(packet,.audio)}
+    }
     for _ in 0..<10 {try playlist.consume(quiet)}
-    for _ in 0..<30 {try playlist.consume(first)}
+    try transfer(first,30)
     for _ in 0..<5 {try playlist.consume(quiet)}
-    for _ in 0..<30 {try playlist.consume(first)}
+    try transfer(first,30)
     for _ in 0..<20 {try playlist.consume(quiet)}
-    for _ in 0..<60 {try playlist.consume(second)}
+    try transfer(second,60)
     for _ in 0..<300 {try playlist.consume(quiet)}
     precondition(playlist.finished)
     let urls = playlist.finish()
     precondition(urls.count == 2)
     let file = try AVAudioFile(forReading:urls[0])
     precondition(file.length == 65*4800 && file.fileFormat.channelCount == 2)
+    let readback = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4800)!
+    try file.read(into:readback)
+    for c in 0..<2 {
+        for i in 0..<4800 {
+            precondition(abs(readback.floatChannelData![c][i]-first.floatChannelData![c][i])<0.00001)
+        }
+    }
     let single = SegmentWriter(directory,"Discard",false)
     try single.consume(first)
     precondition(single.finish().isEmpty)
@@ -194,5 +219,5 @@ func captureTest(_ directory:URL) throws {
     for _ in 0..<600 {try empty.consume(quiet)}
     precondition(empty.finished && empty.finish().isEmpty)
     try JSONEncoder().encode(urls.map{$0.path}).write(to:directory.appendingPathComponent("files.json"))
-    print("Capture tests passed: stereo WAV, short pause, playlist split, automatic stop and silence rejection")
+    print("Capture tests passed: Core Media stereo readback, WAV, short pause, playlist split, automatic stop and silence rejection")
 }
