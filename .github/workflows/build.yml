@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -19,9 +19,17 @@ jobs:
           COMPONENT="$(find build -type d -name 'BA Mix Scope.component' -print -quit)"
           test -n "$COMPONENT"
           codesign --force --deep --sign - "$COMPONENT"
+          codesign --verify --strict "$COMPONENT"
+          lipo -verify_arch x86_64 "$COMPONENT/Contents/MacOS/BA Mix Scope"
           mkdir -p staging/Library/Audio/Plug-Ins/Components
           ditto "$COMPONENT" "staging/Library/Audio/Plug-Ins/Components/BA Mix Scope.component"
-          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.1.0 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.2.0 --install-location / "BA Mix Scope.pkg"
+      - name: Install and validate Intel AU
+        run: |
+          sudo installer -pkg "BA Mix Scope.pkg" -target /
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          arch -x86_64 /usr/bin/auval -v aufx Basc BaMx
       - uses: actions/upload-artifact@v4
         with:
           name: BA-Mix-Scope-Intel
