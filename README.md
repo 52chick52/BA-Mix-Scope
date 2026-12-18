@@ -1,22 +1,36 @@
-# BA Mix Scope 0.6.1 for Intel Macs
+# BA Mix Scope 0.7.1 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50296623490) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50298604352) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
 5. On your drum group, insert BA Mix Scope **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Play a comparable passage. Amber shows your drums. A positive number below a frequency means your bus has more energy there relative to its own tonal balance. Make small moves in your own EQ and watch the amber line respond.
 6. Repeat for **Bass**, **Guitars / other** and **Vocals**. You only load the song once. Demucs groups guitars, keys and other accompaniment together. Separation is an estimate, especially with dense or heavily mastered records.
 
+## Capture playback outside Logic
+
+1. Open **Applications → BA Reference Manager** on macOS 13 or later. Leave Logic closed if you like. Use only playback you have permission to record. Protected services may provide silence. This feature does not download songs or bypass restrictions.
+2. **All system audio** can be included. Silence other apps, calls and notifications before recording. The manager requests only an audio output from ScreenCaptureKit. It does not record microphone input or save screen images.
+3. Enter a song or playlist name. For a single song, untick **Split playlist at 2 s gaps**. For a playlist, leave it ticked, switch off crossfade and autoplay beyond the playlist, and use gaps of at least two seconds if possible.
+4. Click **Capture System Audio**. On Sequoia, grant BA Reference Manager access in **System Settings → Privacy & Security → Screen & System Audio Recording** if prompted. Reopen the app if macOS requests it, then start capture again.
+5. Once **RECORDING** appears, play your audio and check the level. If it stays quiet, check playback and permission. Some sources cannot be captured. Use **Discard** to cancel. Keep the manager window open and the Mac awake. Minimise it if needed.
+6. Click **Stop & Analyse** or let playback end. With continuous audio packets, 30 seconds of silence after a usable track ends the session. Initial silence or missing packets time out after about a minute. The helper separates tracks in the background after recording stops. Keep the manager running until analysis finishes. First use needs internet access for the separation engine.
+7. Open **My references** in Mix Scope. Playlist segments are numbered. To combine them, select the desired measured tracks in the manager, enter a name and click **Save blend**.
+
+Silence detection is approximate. Audio below −55 dBFS counts as quiet. Long musical pauses can split a song and gapless tracks can merge. Each segment needs five seconds of audible material. Continuous music is capped at ten minutes per segment. In single-song mode this ends the recording. Playlist mode starts another segment, with a two-hour session limit. Allow about 1 GB of temporary storage per hour.
+
+Temporary recordings are local stereo 48 kHz WAVs. The manager removes them after analysis, failure or discard. Closing the recording window discards the session. After an unexpected quit, reopen the app to allow cleanup of the previous temporary folder. The reference library and measurement cache retain analysis data.
+
 ## Build a catalogue outside Logic
 
 Open **BA Reference Manager** in Applications. You can also launch it from **My references** in the AU.
 
 - **YouTube Music** opens your browser. Copy individual song links, then click **Paste song links**. You can paste multiple links together or use **Playlist CSV** with a Google Takeout playlist export containing video IDs. A playlist URL alone cannot supply the track list. Titles are requested from YouTube using the video IDs. If metadata is unavailable, you will see the ID. No account credentials are needed.
-- **Needs audio** stores your shortlist. Links contain no audio or measurements. Use **Attach audio** with the matching recording where permitted. There is no streaming download or real-time playback capture. Without authorised files or precomputed profiles, links alone cannot build a target.
+- **Needs audio** stores your shortlist. Links contain no audio or measurements. Use **Attach audio** with the matching recording where permitted. A link alone cannot build a target. You can also capture permitted playback separately. Captures use the name you enter and are not automatically matched to links.
 - **Add audio or folder** measures a batch in the background. Leave the app open. **Import profiles** reuses complete Mix Scope JSON libraries with all five roles and level data. The AU's **Load library** still supports partial sets.
 - Under **Ready in Mix Scope**, select the songs, give the collection a name and click **Save blend**. The selection can include earlier blends. Identical measurement records count once. Saving a blend creates a snapshot.
 - In Logic choose **My references** to find the songs and blends. The list refreshes each time you open it. Choose a target to share with the current buses. Adding music to the catalogue leaves the active mix unchanged until you choose it.
@@ -58,4 +72,4 @@ Use one active project and mix-bus instance at a time. Sharing is process-wide. 
 
 ## Verification
 
-The Intel macOS workflow compiles the AU, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It also tests local separation on generated audio including MP3 folder import. See the linked run for results. The workflow does not run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
+The Intel macOS workflow compiles the AU, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the linked run for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
