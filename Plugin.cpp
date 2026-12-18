@@ -1,5 +1,6 @@
-#include "Fit.h"
 #include "Balance.h"
+#include "Fit.h"
+#include "Measurement.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -169,7 +170,11 @@ public:
   double sr = 44100;
   std::atomic<int> slot{0};
   std::atomic<bool> active{false};
-  Curve energy{}, average{};
+  Curve energy{};
+  Measurement<B, N> reading;
+  bool showLive = true;
+  std::atomic<unsigned> generation{0};
+  unsigned snapshotGeneration = 0;
   std::array<int, B> first{}, last{};
   int frames = 0, role = 4;
   std::array<std::vector<Curve>, 5> refs;
@@ -192,23 +197,26 @@ public:
   SmoothedValue<float> gain;
   float requested = 0;
   std::atomic<bool> flush{false};
-  int durationFrames() const { return int(std::ceil(20.0 * sr / N)); }
-  void resetMeasurement() {
+  int durationFrames() const { return reading.required; }
+  void resetMeasurement(bool start = true) {
     frames = 0;
     energy.fill(0);
-    average.fill(0);
+    reading.reset(sr, start);
+    ++generation;
     slot = 0;
     flush = true;
     ++version;
   }
   void prepareToPlay(double s, int) override {
     const ScopedLock lock(stateLock);
+    bool changedRate = sr != s;
     sr = s;
     for (int b = 0; b < B; b++) {
       first[b] = jlimit(1, N / 2, int(std::ceil(hz[b] / 1.26f * N / s)));
       last[b] = jlimit(1, N / 2, int(std::ceil(hz[b] * 1.26f * N / s)));
     }
-    resetMeasurement();
+    if (changedRate || !reading.started)
+      resetMeasurement(false);
     requested = meter.trimDb.load();
     gain.reset(s, 0.025);
     gain.setCurrentAndTargetValue(Decibels::decibelsToGain(requested));
@@ -249,6 +257,7 @@ public:
     if (!active.load() || a.getNumChannels() == 0)
       return;
 
+    auto serial = generation.load();
     if (flush.exchange(false))
       pos = 0;
     for (int i = 0; i < a.getNumSamples();) {
@@ -261,6 +270,7 @@ public:
       if (pos == N) {
         pos = 0;
         if (slot.load() == 0) {
+          snapshotGeneration = serial;
           snapshot = ring;
           slot.store(1);
         }
@@ -270,6 +280,10 @@ public:
   void analyse() {
     if (slot.load() != 1)
       return;
+    if (snapshotGeneration != generation.load()) {
+      slot.store(0);
+      return;
+    }
     Curve p{};
     for (int c = 0; c < 2; c++) {
       work.fill(0);
@@ -289,10 +303,7 @@ public:
       float alpha = 1.0f / float(jmin(frames + 1, 5));
       for (int b = 0; b < B; b++)
         energy[b] = energy[b] * (1 - alpha) + p[b] * alpha;
-      if (frames < durationFrames()) {
-        for (int b = 0; b < B; b++)
-          average[b] += (p[b] - average[b]) / float(frames + 1);
-      }
+      reading.accept(p, Time::getMillisecondCounter());
       frames = jmin(frames + 1, 1000000);
     }
   }
@@ -300,7 +311,7 @@ public:
     Curve x{};
     float mean = 0;
     for (int b = 0; b < B; b++) {
-      x[b] = 10 * std::log10(jmax(1e-20f, slow ? average[b] : energy[b]));
+      x[b] = 10 * std::log10(jmax(1e-20f, slow ? reading.power[b] : energy[b]));
       if (b >= 3 && b < 11)
         mean += x[b] / 8;
     }
@@ -318,6 +329,7 @@ public:
     o->setProperty("margin", margin);
     o->setProperty("send", send);
     o->setProperty("flat", flat);
+    o->setProperty("showLive", showLive);
     o->setProperty("trimDb", meter.trimDb.load());
     Array<var> lv;
     for (auto &group : levels) {
@@ -380,6 +392,8 @@ public:
     role = jlimit(0, 4, int(v.getProperty("role", 0)));
     send = bool(v.getProperty("send", false));
     flat = bool(v.getProperty("flat", false));
+    showLive = bool(v.getProperty("showLive", true));
+    resetMeasurement(false);
     sync();
     float restored = float(v.getProperty("trimDb", 0));
     meter.trimDb = role < 4 && !send && std::isfinite(restored)
@@ -404,11 +418,20 @@ class Editor : public AudioProcessorEditor, private Timer {
   int cached = -1, which = -1, lastFrame = -1;
   float padding = -1;
   String moves;
-  TextButton load{"Songs..."}, capture{"Capture reference"},
-      clear{"Clear targets"}, restart{"Reset average"};
+  TextButton load{"Songs..."}, capture{"Add as target"}, clear{"Clear targets"},
+      restart{"Reset average"};
   Label status;
   Slider margin;
-  ToggleButton flat{"Flat target"};
+  ToggleButton flat{"Flat target"}, liveSwitch{"Live"};
+  bool wasWaiting = false;
+  void syncReading() {
+    auto &r = p.reading;
+    restart.setButtonText(r.done()      ? "Measure again"
+                          : r.running() ? "Restart"
+                                        : "Measure");
+    capture.setEnabled(r.done());
+    liveSwitch.setToggleState(p.showLive, dontSendNotification);
+  }
   TextButton mine{"My references"};
   void browse() {
     auto dir = File::getSpecialLocation(File::userHomeDirectory)
@@ -490,6 +513,13 @@ class Editor : public AudioProcessorEditor, private Timer {
 public:
   Editor(Scope &s) : AudioProcessorEditor(s), p(s) {
     setSize(820, 725);
+    addAndMakeVisible(liveSwitch);
+    liveSwitch.onClick = [this] {
+      const ScopedLock lock(p.stateLock);
+      p.showLive = liveSwitch.getToggleState();
+      repaint();
+    };
+    syncReading();
     addAndMakeVisible(flat);
     addAndMakeVisible(mine);
     flat.setToggleState(p.flat, dontSendNotification);
@@ -557,6 +587,7 @@ public:
             obj->removeProperty("role");
             obj->removeProperty("send");
             obj->removeProperty("flat");
+            obj->removeProperty("showLive");
             obj->removeProperty("trimDb");
             obj->removeProperty("margin");
             bool ok = fc.getResult().replaceWithText(JSON::toString(root));
@@ -570,19 +601,22 @@ public:
     roles.onChange = [this] {
       const ScopedLock lock(p.stateLock);
       p.role = jlimit(0, 4, roles.getSelectedId() - 1);
-      p.resetMeasurement();
+      p.resetMeasurement(false);
+      syncReading();
       p.send = false;
       p.sync();
     };
     for (auto *c : std::initializer_list<Component *>{
              &roles, &load, &capture, &clear, &restart, &status})
       addAndMakeVisible(c);
-    status.setText("Choose songs or a folder on Mix bus. On each instrument, "
-                   "select its role above.",
+    status.setText("Use Measure to check your mix. Add as target saves your "
+                   "own sound as another reference.",
                    dontSendNotification);
     restart.onClick = [this] {
       const ScopedLock lock(p.stateLock);
-      p.resetMeasurement();
+      p.resetMeasurement(true);
+      syncReading();
+      repaint();
     };
     clear.onClick = [this] {
       const ScopedLock lock(p.stateLock);
@@ -595,7 +629,7 @@ public:
     };
     capture.onClick = [this] {
       const ScopedLock lock(p.stateLock);
-      if (p.frames >= 4) {
+      if (p.reading.done()) {
         p.refs[p.role].push_back(p.live(true));
         p.publish();
         status.setText("Captured measured tonal average.",
@@ -759,12 +793,13 @@ public:
     capture.setBounds(477, 55, 126, 30);
     clear.setBounds(609, 55, 90, 30);
     clear.setButtonText("Clear role");
-    restart.setBounds(705, 55, 95, 30);
-    restart.setButtonText("Measure");
+    liveSwitch.setBounds(709, 55, 90, 30);
+    restart.setBounds(20, 407, 137, 33);
+    restart.setColour(TextButton::buttonColourId, Colour(0xff28635c));
     save.setBounds(20, 495, 140, 30);
     send.setBounds(180, 495, 200, 30);
     margin.setBounds(505, 495, 295, 30);
-    status.setBounds(20, 455, 780, 30);
+    status.setBounds(20, 467, 780, 23);
   }
   void timerCallback() override {
     const ScopedLock lock(p.stateLock);
@@ -782,8 +817,13 @@ public:
     refreshFaders();
     auto before = p.frames;
     p.analyse();
-    if (before != p.frames || cached != p.version || which != p.role ||
-        padding != p.margin || (p.role == 4 && ++ticks % 4 == 0))
+    syncReading();
+    bool waiting = p.reading.waiting(Time::getMillisecondCounter());
+    bool transitioned = wasWaiting != waiting;
+    wasWaiting = waiting;
+    if (transitioned || before != p.frames || cached != p.version ||
+        which != p.role || padding != p.margin ||
+        (p.role == 4 && ++ticks % 4 == 0))
       repaint();
   }
   void paint(Graphics &g) override {
@@ -863,11 +903,13 @@ public:
     };
     if (!refs.empty())
       line(mid, Colour(0xff7dc5a9));
-    auto x = p.live();
-    if (p.frames >= p.durationFrames())
-      line(p.live(true), Colour(0xff9cbaff));
-    if (p.frames > 0)
-      line(x, Colour(0xfff1bb70));
+    auto &reading = p.reading;
+    bool complete = reading.done();
+    auto x = p.live(true);
+    if (p.showLive && p.frames > 0)
+      line(p.live(), Colour(complete ? 0xb0f1bb70 : 0xfff1bb70));
+    if (complete)
+      line(x, Colour(0xffa5bdff));
     g.setColour(Colours::white);
     g.setFont(14);
     if (cursorX >= 0) {
@@ -881,16 +923,44 @@ public:
                  115, 96, 24, Justification::centred);
       g.setColour(Colours::white);
     }
-    g.drawText("Amber: live    /    Green: target    /    Blue: held 20 s "
-               "average    /    " +
-                   String(refs.size()) +
-                   (refs.size() == 1 ? " reference" : " references"),
-               20, 385, 790, 24, Justification::centredLeft);
-    if (!refs.empty() && p.frames >= p.durationFrames()) {
+
+    const char *roleName[] = {"Drums", "Bass", "Guitars / other", "Vocals",
+                              "Full mix"};
+    auto key = [&](int left, Colour c, const String &text) {
+      g.setColour(c);
+      g.fillRoundedRectangle(float(left), 389.f, 17.f, 3.f, 1.5f);
+      g.drawText(text, left + 24, 379, 247, 23, Justification::centredLeft);
+    };
+    key(20, Colour(0xff7dc5a9),
+        String("Target  /  ") + roleName[p.role] + "  (" + String(refs.size()) +
+            ")");
+    key(305, Colour(0xfff1bb70), p.showLive ? "Your sound now" : "Live hidden");
+    key(535, Colour(0xffa5bdff),
+        complete ? "Your 20 s average" : "Average after 20 s");
+    auto colour = Colour(complete ? 0xff7dc5a9 : 0xffa5bdff);
+    bool waiting = reading.waiting(Time::getMillisecondCounter());
+    String phase = complete           ? "Complete  /  EQ held"
+                   : !reading.started ? "Ready to measure"
+                   : waiting ? (reading.count ? "Paused  /  play to resume"
+                                              : "Waiting for audio")
+                             : "Measuring";
+    g.setColour(colour);
+    g.drawText(phase, 172, 405, 420, 20, Justification::centredLeft);
+    auto elapsed = complete ? 20 : int(double(reading.count) * N / p.sr);
+    g.drawText(String(elapsed) + " / 20 s", 665, 405, 135, 20,
+               Justification::centredRight);
+    g.setColour(Colour(0xff303e4c));
+    g.fillRoundedRectangle(172.f, 429.f, 628.f, 9.f, 4.f);
+    g.setColour(colour);
+    if (reading.count)
+      g.fillRoundedRectangle(172.f, 429.f, 628.f * reading.fraction(), 9.f,
+                             4.f);
+    g.setColour(Colours::white);
+    if (!refs.empty() && complete) {
       if (lastFrame < 0) {
         moves.clear();
         lastFrame = p.frames;
-        auto x = p.live(true);
+
         for (auto move : balance::fit(hz, x, lo, hi, p.sr)) {
           moves += String(int(move.frequency)) +
                    " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 2) +
@@ -900,11 +970,13 @@ public:
           moves = "No suggested moves in active bands.";
       }
     } else if (refs.empty())
-      moves = "Load a song or library to compare EQ.";
+      moves = "Choose a reference in My references to compare this role.";
+    else if (!reading.started)
+      moves = "Press Measure, then play a representative section. Keep this "
+              "window open.";
     else
-      moves = "Measuring   " + String(int(p.frames * N / p.sr)) +
-              " / 20 s     Play a representative passage. Advice holds until "
-              "you press Measure.";
+      moves = "Play or loop the section. Your EQ suggestions will appear when "
+              "the bar fills.";
     g.drawText("Extra range", 400, 495, 100, 30, Justification::centredLeft);
 
     if (p.role == 4) {
@@ -959,10 +1031,12 @@ public:
             "instrument insert. Leave Logic faders at 0 dB.",
             20, 690, 780);
     } else {
-      g.drawText("Amber = your bus    /    Green = separated target    /    "
-                 "Difference below in dB (+ means louder)",
+      g.drawText(complete ? "Measured average minus target in dB    /    + "
+                            "means above the target, - means below"
+                          : "The 14 band differences will appear with the "
+                            "completed measurement.",
                  20, 535, 780, 26, Justification::centredLeft);
-      if (!refs.empty() && p.frames > 0)
+      if (!refs.empty() && complete)
         for (int b = 0; b < B; b++) {
           float d = x[b] - mid[b];
           int left = 20 + 56 * b;
@@ -987,10 +1061,12 @@ public:
                  20, 645, 780, 25, Justification::centredLeft);
     }
     if (p.role != 4)
-      g.drawText("Press Measure to start a new 20 second EQ reading after "
-                 "making changes.",
+      g.drawText("After adjusting your EQ, measure the same passage again. "
+                 "Turn Live off to hide the orange line.",
                  20, 683, 780, 25, Justification::centredLeft);
-    g.drawText(moves, 20, 420, 790, 30, Justification::centredLeft);
+    g.drawText((complete && !refs.empty() ? String("EQ   /   ") : String()) +
+                   moves,
+               20, 443, 780, 24, Justification::centredLeft);
   }
 };
 AudioProcessorEditor *Scope::createEditor() { return new Editor(*this); }

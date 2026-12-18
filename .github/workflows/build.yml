@@ -13,6 +13,7 @@ jobs:
       - name: Test recommendations
         run: |
           clang++ -std=c++17 Test.cpp -o check && ./check
+          clang++ -std=c++17 MeasurementTest.cpp -o measure && ./measure
           clang++ -O2 -std=c++17 FitTest.cpp -o fit && ./fit
       - name: Build and test native manager
         run: |
@@ -52,7 +53,7 @@ jobs:
               bundle["BundleIsRelocatable"] = False
           path.write_bytes(plistlib.dumps(bundles))
           PYTHON
-          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.7.1 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.8.0 --install-location / "BA Mix Scope.pkg"
       - name: Install and validate Intel AU
         run: |
           sudo installer -pkg "BA Mix Scope.pkg" -target /
