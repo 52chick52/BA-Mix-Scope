@@ -1,14 +1,14 @@
-# BA Mix Scope 0.7.1 for Intel Macs
+# BA Mix Scope 0.8.0 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50298604352) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50303064813) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
-5. On your drum group, insert BA Mix Scope **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Play a comparable passage. Amber shows your drums. A positive number below a frequency means your bus has more energy there relative to its own tonal balance. Make small moves in your own EQ and watch the amber line respond.
+5. On your drum group, insert BA Mix Scope **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Press **Measure** and play a comparable passage. Amber shows your live drums. A positive number below a frequency means the measured drums have more energy in that band than the target after level matching. Make small moves in your own EQ and watch the amber line respond.
 6. Repeat for **Bass**, **Guitars / other** and **Vocals**. You only load the song once. Demucs groups guitars, keys and other accompaniment together. Separation is an estimate, especially with dense or heavily mastered records.
 
 ## Capture playback outside Logic
@@ -42,15 +42,24 @@ With a target selected, tick **Flat target**. The reference median at each frequ
 
 ## Blends and EQ guidance
 
-Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the tonal difference in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
+Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the completed 20-second average minus the reference median, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
 
 The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. It limits each move to ±4 dB. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, transients, compression, stereo width, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
 
 ## Get a reliable drum reading
 
-On the Drums instance press **Measure** just before the chorus. Keep that window open while you play 20 seconds of active audio. A short section can be looped. The counter counts analysed audio, so silence or slow screen updates can lengthen the wait. Blue is the held average of the measured band powers. It stays fixed along with the suggested moves when playback continues or stops. The reference and range controls can still change the suggestions. Amber and the numbers below the chart follow current audio. Hover over the graph to see the frequency at the pointer. After adjusting your own EQ, press **Measure** and play the same section again. Changing roles or reinitialising the processor starts a fresh measurement.
+| Colour | With Drums selected |
+| --- | --- |
+| Green | Target from the estimated drum stem of each reference. Mix bus uses the full song. |
+| Orange | Your drum bus right now. Untick **Live** to hide this moving curve. |
+| Blue | Your measured drum bus, held after 20 seconds of active audio. |
 
-**Save library** stores all five sets of targets as JSON. **Load library** opens these measurements without reprocessing songs. Bus trims stay with the instrument instance in your project and are excluded from reference libraries. **Capture reference** adds a tonal curve for the selected role only. **Clear role** clears that role across linked instances.
+1. Put your EQ before BA Mix Scope on the drum bus. Pick **Drums** and check that the green legend shows at least one reference.
+2. Loop a representative chorus. Click **Measure** below the graph and keep this window open while the music plays. The bar tracks analysed audio, so silence or slow screen updates can lengthen the wait. **Restart** discards a partial pass.
+3. At **Complete / EQ held**, compare blue with green. The 14 numbers and EQ suggestions stay fixed during playback. For example, +3 dB under 100 Hz means your average is 3 dB above the target there. A suggested EQ gain of −2 dB means try cutting 2 dB. Differences and suggested moves can differ because the shaded range allows variation and EQ bands interact.
+4. Make one or two small adjustments in your EQ. The orange line follows what you do. Hover over it for frequency. Click **Measure again** and replay the same passage. Changing the reference or tolerance can recalculate the suggestions against the same measured audio. Changing the instrument role, sample rate or restoring project state clears the reading.
+
+**Save library** stores all five sets of targets as JSON. **Load library** opens these measurements without reprocessing songs. Bus trims stay with the instrument instance in your project and are excluded from reference libraries. **Add as target** adds the completed blue curve to your references for that role. Leave this alone when comparing with a commercial reference. **Clear role** clears that role across linked instances.
 
 ## Read the mix-bus panel
 
