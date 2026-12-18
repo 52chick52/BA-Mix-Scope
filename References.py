@@ -84,5 +84,55 @@ return paths'''
     print("In BA Mix Scope choose Import targets and select this JSON file.")
 
 
+
+def batch(directory):
+    import hashlib
+    import os
+    import torch
+    from demucs.pretrained import get_model
+    root = Path(directory)
+    progress = root / 'progress'
+    files = []
+    for name in json.loads((root/'files.json').read_text()):
+        path = Path(name)
+        candidates = sorted(path.rglob('*')) if path.is_dir() else [path]
+        files.extend(p for p in candidates if p.is_file() and not p.name.startswith('.')
+                     and p.suffix.lower() in {'.mp3','.wav','.aif','.aiff','.flac'})
+    files = list(dict.fromkeys(files))
+    if not files:
+        progress.write_text('No MP3, WAV, AIFF or FLAC files found.')
+        return
+    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-v1'
+    cache.mkdir(parents=True,exist_ok=True)
+    torch.set_num_threads(2)
+    songs = {}
+    model = None
+    for i, path in enumerate(files):
+        progress.write_text(f'Preparing {i+1} of {len(files)}   {path.name}')
+        try:
+            st = path.stat()
+            key = hashlib.sha256(f'{path}:{st.st_size}:{st.st_mtime_ns}'.encode()).hexdigest()
+            saved = cache/(key+'.json')
+            if saved.exists():
+                data = json.loads(saved.read_text())
+            else:
+                if model is None:
+                    model = get_model('htdemucs').cpu().eval()
+                data = analyse(path,model)
+                tmp = saved.with_suffix(f'.{os.getpid()}.tmp')
+                tmp.write_text(json.dumps(data,allow_nan=False))
+                tmp.replace(saved)
+            songs[str(i)] = data
+        except Exception as exc:
+            print(path.name, exc, flush=True)
+    progress.write_text(f'Loaded {len(songs)} of {len(files)} songs.  '+('Some files failed. Check the format.' if len(songs)<len(files) else 'Shared across buses.'))
+    if songs:
+        (root/'ready.json').write_text(json.dumps({'songs':songs},allow_nan=False))
+
+
 if __name__ == '__main__':
-    main()
+    import sys
+    if len(sys.argv)==3 and sys.argv[1]=='--batch':
+        batch(sys.argv[2])
+    else:
+        main()

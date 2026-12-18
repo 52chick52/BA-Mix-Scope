@@ -7,11 +7,21 @@
 #include <juce_dsp/juce_dsp.h>
 using namespace juce;
 struct Meter {
+  std::atomic<bool> post{false};
   std::atomic<int> source{-1};
   std::atomic<float> power{0};
   std::atomic<unsigned> stamp{0};
 };
 struct Network {
+  ChildProcess helper;
+  File job;
+  bool busy = false;
+  uint32 poll = 0;
+  String message;
+  int revision = 0;
+  std::array<std::vector<std::array<float, 14>>, 5> blend;
+  balance::Levels targets;
+  std::vector<float> masters;
   CriticalSection mutex;
   std::vector<Meter *> meters;
 };
@@ -29,6 +39,8 @@ public:
                 .withOutput("Output", AudioChannelSet::stereo(), true)) {
     const ScopedLock guard(network->mutex);
     network->meters.push_back(&meter);
+    sync();
+    pull();
   }
   ~Scope() override {
     const ScopedLock guard(network->mutex);
@@ -40,28 +52,69 @@ public:
   balance::Levels levels;
   float margin = 1;
   bool send = false;
-  void sync() { meter.source.store(send && role < 4 ? role : -1); }
-  String report() {
-    std::array<float, 4> db{};
+
+  int seen = 0, version = 0;
+  std::vector<float> masters;
+  void publish() {
+    const ScopedLock guard(network->mutex);
+    network->blend = refs;
+    network->targets = levels;
+    network->masters = masters;
+    seen = ++network->revision;
+    ++version;
+  }
+  void pull() {
+    const ScopedLock guard(network->mutex);
+    if (seen != network->revision) {
+      refs = network->blend;
+      levels = network->targets;
+      masters = network->masters;
+      seen = network->revision;
+      ++version;
+    }
+  }
+  void sync() {
+    meter.post = send;
+    meter.source = role;
+  }
+  struct Row {
+    float live = NAN, target = NAN;
+    bool post = false;
+    int count = 0;
+  };
+  std::array<Row, 4> readings() {
+    std::array<Row, 4> rows{};
     const ScopedLock guard(network->mutex);
     auto now = Time::getMillisecondCounter();
+    auto db = [&](Meter *m) {
+      float v = m->power.load();
+      return now - m->stamp.load() < 750 && v > 1e-8f ? 10.f * std::log10(v)
+                                                      : float(NAN);
+    };
+    float master = db(&meter);
     for (auto *m : network->meters) {
       int i = m->source.load();
-      if (i >= 0 && now - m->stamp.load() < 500)
-        db[i] += m->power.load();
+      if (i < 0 || i >= 4)
+        continue;
+      auto &row = rows[i];
+      bool post = m->post.load();
+      if (row.post && !post)
+        continue;
+      if (!row.post && post)
+        row = Row{};
+      row.post = post;
+      row.live = db(m) - master;
+      ++row.count;
     }
-    for (auto &v : db)
-      v = Decibels::gainToDecibels(std::sqrt(v));
-    if (balance::trim(levels, db) < 2)
-      return "Load stem references and play two or more linked post-fader "
-             "returns.";
-    const char *names[] = {"Drums", "Bass", "Other", "Vocals"};
-    String result;
-    for (int i = 0; i < 4; i++)
-      if (std::isfinite(db[i]))
-        result << names[i] << " " << (db[i] > 0 ? "+" : "") << String(db[i], 1)
-               << " dB     ";
-    return result;
+    for (int i = 0; i < 4; i++) {
+      if (masters.empty() || levels[i].size() != masters.size())
+        continue;
+      auto diff = levels[i];
+      for (size_t k = 0; k < diff.size(); k++)
+        diff[k] -= masters[k];
+      rows[i].target = balance::median(diff);
+    }
+    return rows;
   }
   std::array<std::array<float, N>, 2> ring{}, snapshot{};
   std::array<float, 2 * N> work{};
@@ -71,8 +124,9 @@ public:
   double sr = 44100;
   std::atomic<int> slot{0};
   std::atomic<bool> active{false};
-  Curve energy{};
-  int frames = 0, role = 0;
+  Curve energy{}, average{};
+  std::array<int, B> first{}, last{};
+  int frames = 0, role = 4;
   std::array<std::vector<Curve>, 5> refs;
   CriticalSection stateLock;
   const String getName() const override { return "BA Mix Scope"; }
@@ -92,6 +146,10 @@ public:
   void prepareToPlay(double s, int) override {
     const ScopedLock lock(stateLock);
     sr = s;
+    for (int b = 0; b < B; b++) {
+      first[b] = jlimit(1, N / 2, int(std::ceil(hz[b] / 1.26f * N / s)));
+      last[b] = jlimit(1, N / 2, int(std::ceil(hz[b] * 1.26f * N / s)));
+    }
     frames = 0;
     energy.fill(0);
     meter.power = 0;
@@ -111,16 +169,21 @@ public:
       }
       float old = meter.power.load();
       meter.power.store(old +
-                        float(1 - std::exp(-a.getNumSamples() / (0.5 * sr))) *
+                        float(1 - std::exp(-a.getNumSamples() / (2.0 * sr))) *
                             (power - old));
       meter.stamp.store(Time::getMillisecondCounter());
     }
     if (!active.load() || a.getNumChannels() == 0)
       return;
-    for (int i = 0; i < a.getNumSamples(); i++) {
-      ring[0][pos] = a.getSample(0, i);
-      ring[1][pos] = a.getSample(jmin(1, a.getNumChannels() - 1), i);
-      if (++pos == N) {
+
+    for (int i = 0; i < a.getNumSamples();) {
+      auto n = jmin(N - pos, a.getNumSamples() - i);
+      for (int c = 0; c < 2; c++)
+        std::copy_n(a.getReadPointer(jmin(c, a.getNumChannels() - 1), i), n,
+                    ring[c].data() + pos);
+      pos += n;
+      i += n;
+      if (pos == N) {
         pos = 0;
         if (slot.load() == 0) {
           snapshot = ring;
@@ -138,12 +201,10 @@ public:
       for (int k = 0; k < N; k++)
         work[k] = snapshot[c][k] * win[k];
       fft.performFrequencyOnlyForwardTransform(work.data());
-      for (int k = 1; k < N / 2; k++) {
-        float f = float(k * sr / N);
-        for (int b = 0; b < B; b++)
-          if (f >= hz[b] / 1.26f && f < hz[b] * 1.26f)
-            p[b] += work[k] * work[k];
-      }
+
+      for (int b = 0; b < B; b++)
+        for (int k = first[b]; k < last[b]; k++)
+          p[b] += work[k] * work[k];
     }
     slot.store(0);
     float sum = 0;
@@ -153,14 +214,18 @@ public:
       float alpha = 1.0f / float(jmin(frames + 1, 5));
       for (int b = 0; b < B; b++)
         energy[b] = energy[b] * (1 - alpha) + p[b] * alpha;
+      float slow =
+          jmax(1.f / (frames + 1), float(1 - std::exp(-N / (8.0 * sr))));
+      for (int b = 0; b < B; b++)
+        average[b] += slow * (p[b] - average[b]);
       frames = jmin(frames + 1, 1000000);
     }
   }
-  Curve live() {
+  Curve live(bool slow = false) {
     Curve x{};
     float mean = 0;
     for (int b = 0; b < B; b++) {
-      x[b] = 10 * std::log10(jmax(1e-20f, energy[b]));
+      x[b] = 10 * std::log10(jmax(1e-20f, slow ? average[b] : energy[b]));
       if (b >= 3 && b < 11)
         mean += x[b] / 8;
     }
@@ -172,6 +237,7 @@ public:
   AudioProcessorEditor *createEditor() override;
   void getStateInformation(MemoryBlock &m) override {
     const ScopedLock lock(stateLock);
+    pull();
     DynamicObject::Ptr o = new DynamicObject();
     o->setProperty("role", role);
     o->setProperty("margin", margin);
@@ -184,6 +250,10 @@ public:
       lv.add(var(row));
     }
     o->setProperty("levels", var(lv));
+    Array<var> db;
+    for (auto x : masters)
+      db.add(x);
+    o->setProperty("masters", var(db));
     Array<var> all;
     for (auto &group : refs) {
       Array<var> rows;
@@ -207,6 +277,11 @@ public:
     sync();
     margin = jlimit(0.f, 6.f, float(v.getProperty("margin", 1)));
     levels = {};
+    masters.clear();
+    auto db = v.getProperty("masters", var());
+    if (auto *list = db.getArray())
+      for (auto &x : *list)
+        masters.push_back(float(x));
     auto lv = v.getProperty("levels", var());
     if (auto *rows = lv.getArray(); rows && rows->size() == 4)
       for (int i = 0; i < 4; i++)
@@ -227,16 +302,28 @@ public:
               refs[g].push_back(c);
             }
       }
+    ++version;
+    if (role == 4 && !refs[4].empty())
+      publish();
+    else {
+      seen = 0;
+      pull();
+    }
   }
 };
 class Editor : public AudioProcessorEditor, private Timer {
   Scope &p;
   ComboBox roles;
-  TextButton load{"Import targets"}, capture{"Capture reference"},
+  TextButton folder{"Folder"}, library{"Load library"};
+  Curve lo{}, hi{}, mid{};
+  int cached = -1, which = -1, lastFrame = -1;
+  float padding = -1;
+  String moves;
+  TextButton load{"Songs..."}, capture{"Capture reference"},
       clear{"Clear targets"}, restart{"Reset average"};
   Label status;
   Slider margin;
-  ToggleButton send{"Link post-fader return"};
+  ToggleButton send{"On post-fader aux"};
   TextButton save{"Save library"};
   std::unique_ptr<FileChooser> chooser;
   static float quant(std::vector<float> a, float q) {
@@ -248,7 +335,10 @@ class Editor : public AudioProcessorEditor, private Timer {
 
 public:
   Editor(Scope &s) : AudioProcessorEditor(s), p(s) {
-    setSize(820, 585);
+    setSize(820, 690);
+    addAndMakeVisible(folder);
+    addAndMakeVisible(library);
+    send.setVisible(p.role != 4);
     addAndMakeVisible(save);
     addAndMakeVisible(send);
     addAndMakeVisible(margin);
@@ -293,18 +383,21 @@ public:
                                  dontSendNotification);
           });
     };
-    roles.addItemList({"Drums", "Bass", "Guitars / other", "Vocals", "Master"},
+    roles.addItemList({"Drums", "Bass", "Guitars / other", "Vocals", "Mix bus"},
                       1);
     roles.setSelectedId(p.role + 1, dontSendNotification);
     roles.onChange = [this] {
       const ScopedLock lock(p.stateLock);
       p.role = jlimit(0, 4, roles.getSelectedId() - 1);
+      p.frames = 0;
+      p.send = false;
       p.sync();
     };
     for (auto *c : std::initializer_list<Component *>{
              &roles, &load, &capture, &clear, &restart, &status})
       addAndMakeVisible(c);
-    status.setText("Import measured targets or capture a reference bus.",
+    status.setText("Choose songs or a folder on Mix bus. On each instrument, "
+                   "select its role above.",
                    dontSendNotification);
     restart.onClick = [this] {
       p.frames = 0;
@@ -315,16 +408,22 @@ public:
       p.refs[p.role].clear();
       if (p.role < 4)
         p.levels[p.role].clear();
+      else
+        p.masters.clear();
+      p.publish();
     };
     capture.onClick = [this] {
       const ScopedLock lock(p.stateLock);
       if (p.frames >= 4) {
-        p.refs[p.role].push_back(p.live());
+        p.refs[p.role].push_back(p.live(true));
+        p.publish();
         status.setText("Captured current rolling average.",
                        dontSendNotification);
       }
     };
-    load.onClick = [this] {
+    load.onClick = [this] { choose(false); };
+    folder.onClick = [this] { choose(true); };
+    library.onClick = [this] {
       chooser = std::make_unique<FileChooser>("Choose reference_library.json",
                                               File{}, "*.json");
       chooser->launchAsync(
@@ -341,20 +440,100 @@ public:
     stopTimer();
     p.active = false;
   }
+
+  void choose(bool directory) {
+    if (p.network->busy)
+      return;
+    chooser = std::make_unique<FileChooser>(
+        directory ? "Choose a reference folder" : "Choose reference songs",
+        File{}, directory ? "*" : "*.mp3;*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync(
+        FileBrowserComponent::openMode |
+            (directory ? FileBrowserComponent::canSelectDirectories
+                       : (FileBrowserComponent::canSelectFiles |
+                          FileBrowserComponent::canSelectMultipleItems)),
+        [safe = Component::SafePointer<Editor>(this)](const FileChooser &fc) {
+          if (!safe || fc.getResults().isEmpty())
+            return;
+          safe->begin(fc.getResults());
+        });
+  }
+  void begin(const Array<File> &files) {
+    auto &net = *p.network;
+    if (net.busy)
+      return;
+    Array<var> paths;
+    for (auto &f : files)
+      paths.add(f.getFullPathName());
+    net.job = File::getSpecialLocation(File::tempDirectory)
+                  .getChildFile("BAMix-" + Uuid().toString());
+    net.busy =
+        net.job.createDirectory().wasOk() &&
+        net.job.getChildFile("files.json")
+            .replaceWithText(JSON::toString(var(paths))) &&
+        net.helper.start(
+            StringArray{"/usr/bin/nice", "-n", "10",
+                        "/Applications/BA Mix Scope/Prepare References.command",
+                        "--batch", net.job.getFullPathName()},
+            0);
+    net.message =
+        net.busy ? "Starting local separation. First use downloads the model."
+                 : "Cannot launch helper. Run Prepare References in "
+                   "Applications and use Load library.";
+    status.setText(net.message, dontSendNotification);
+  }
+  bool watching = false;
+  void poll() {
+    auto &net = *p.network;
+    if (!net.busy) {
+      if (watching)
+        status.setText(net.message, dontSendNotification);
+      watching = false;
+      return;
+    }
+    watching = true;
+    auto now = Time::getMillisecondCounter();
+    if (now - net.poll > 500) {
+      net.poll = now;
+      auto progress = net.job.getChildFile("progress").loadFileAsString();
+      if (progress.isNotEmpty())
+        net.message = progress;
+      if (!net.helper.isRunning()) {
+        net.busy = false;
+        auto ready = net.job.getChildFile("ready.json");
+        if (ready.existsAsFile())
+          importFile(ready);
+        else if (progress.isEmpty() || progress.startsWith("Preparing"))
+          net.message = "Separation failed. Try Prepare References in "
+                        "Applications, then Load library.";
+        for (auto name : {"ready.json", "progress", "files.json"})
+          net.job.getChildFile(name).deleteFile();
+        net.job.deleteFile();
+      }
+    }
+    status.setText(net.message, dontSendNotification);
+  }
   void importFile(File f) {
     auto root = JSON::parse(f);
     if (root.getProperty("refs", var()).size() == 5) {
       const ScopedLock lock(p.stateLock);
       auto *obj = root.getDynamicObject();
-      obj->setProperty("role", p.role);
+
       obj->setProperty("send", p.send);
       obj->setProperty("margin", p.margin);
+
+      auto old = p.role;
+      obj->setProperty("role", 4);
       auto str = JSON::toString(root);
       p.setStateInformation(str.toRawUTF8(), int(str.getNumBytesAsUTF8()));
+      p.role = old;
+      p.sync();
+      p.publish();
       status.setText("Loaded library", dontSendNotification);
       return;
     }
     balance::Levels lv;
+    std::vector<float> masterDb;
     std::array<std::vector<Curve>, 5> incoming;
     const String names[] = {"drums", "bass", "other", "vocals", "master"};
     if (auto *obj = root.getDynamicObject())
@@ -375,8 +554,8 @@ public:
                   incoming[g].push_back(c);
                   auto db = song.value.getProperty(names[g], var())
                                 .getProperty("db", var());
-                  if (g < 4 && db.isDouble() && std::isfinite(float(db)))
-                    lv[g].push_back(float(db));
+                  if ((db.isDouble() || db.isInt()) && std::isfinite(float(db)))
+                    (g == 4 ? masterDb : lv[g]).push_back(float(db));
                 }
               }
             }
@@ -389,16 +568,24 @@ public:
         if (g < 4)
           p.levels[g] = std::move(lv[g]);
       }
+    if (count) {
+      p.masters = masterDb;
+      p.publish();
+    }
     status.setText(count ? "Imported " + String(count) + " curves."
                          : "No valid curves found.",
                    dontSendNotification);
   }
   void resized() override {
     roles.setBounds(20, 55, 155, 30);
-    load.setBounds(185, 55, 150, 30);
-    capture.setBounds(345, 55, 160, 30);
-    clear.setBounds(515, 55, 130, 30);
-    restart.setBounds(655, 55, 145, 30);
+    load.setBounds(183, 55, 88, 30);
+    folder.setBounds(277, 55, 78, 30);
+    library.setBounds(361, 55, 110, 30);
+    capture.setBounds(477, 55, 126, 30);
+    clear.setBounds(609, 55, 90, 30);
+    clear.setButtonText("Clear role");
+    restart.setBounds(705, 55, 95, 30);
+    restart.setButtonText("Reset avg");
     save.setBounds(20, 495, 140, 30);
     send.setBounds(180, 495, 200, 30);
     margin.setBounds(505, 495, 295, 30);
@@ -406,12 +593,20 @@ public:
   }
   void timerCallback() override {
     const ScopedLock lock(p.stateLock);
+    poll();
+    p.pull();
+    load.setEnabled(!p.network->busy);
+    folder.setEnabled(!p.network->busy);
+    library.setEnabled(!p.network->busy);
     roles.setSelectedId(p.role + 1, dontSendNotification);
     send.setToggleState(p.send, dontSendNotification);
     send.setVisible(p.role != 4);
     margin.setValue(p.margin, dontSendNotification);
+    auto before = p.frames;
     p.analyse();
-    repaint();
+    if (before != p.frames || cached != p.version || which != p.role ||
+        padding != p.margin || !p.frames || p.role == 4)
+      repaint();
   }
   void paint(Graphics &g) override {
     const ScopedLock lock(p.stateLock);
@@ -442,18 +637,24 @@ public:
                  Justification::centred);
     }
     auto &refs = p.refs[p.role];
-    Curve lo{}, hi{}, mid{};
+    if (cached != p.version || which != p.role || padding != p.margin ||
+        p.frames < lastFrame) {
+      cached = p.version;
+      which = p.role;
+      padding = p.margin;
+      lastFrame = -1;
+      moves.clear();
+      if (!refs.empty())
+        for (int b = 0; b < B; b++) {
+          std::vector<float> a;
+          for (auto &c : refs)
+            a.push_back(c[b]);
+          lo[b] = quant(a, .25f) - p.margin;
+          hi[b] = quant(a, .75f) + p.margin;
+          mid[b] = quant(a, .5f);
+        }
+    }
     if (!refs.empty()) {
-      for (int b = 0; b < B; b++) {
-        std::vector<float> a;
-        for (auto &c : refs)
-          a.push_back(c[b]);
-        lo[b] = quant(a, .25f);
-        hi[b] = quant(a, .75f);
-        lo[b] -= p.margin;
-        hi[b] += p.margin;
-        mid[b] = quant(a, .5f);
-      }
       Path area;
       area.startNewSubPath(xx(0), yy(lo[0]));
       for (int b = 1; b < B; b++)
@@ -483,23 +684,97 @@ public:
                    String(refs.size()) +
                    (refs.size() == 1 ? " reference" : " references"),
                20, 385, 790, 24, Justification::centredLeft);
-    String moves;
-    if (!refs.empty() && p.frames >= 4) {
-      for (auto move : balance::suggest(hz, x, lo, hi)) {
-        moves += String(int(move.frequency)) +
-                 " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 1) +
-                 " dB  Q " + String(move.q, 2) + "    ";
+    if (!refs.empty() && p.frames >= int(2 * p.sr / N)) {
+      if (lastFrame < 0 || p.frames - lastFrame >= int(3 * p.sr / N)) {
+        moves.clear();
+        lastFrame = p.frames;
+        auto x = p.live(true);
+        for (auto move : balance::suggest(hz, x, lo, hi)) {
+          moves += String(int(move.frequency)) +
+                   " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 1) +
+                   " dB  Q " + String(move.q, 2) + "    ";
+        }
+        if (moves.isEmpty())
+          moves = "No suggested moves in active bands.";
       }
-      if (moves.isEmpty())
-        moves = "No suggested moves in active bands.";
     } else
-      moves = "Play audio and load a target to see suggested changes.";
+      moves = "Play audio with a target loaded. EQ advice uses an 8 second "
+              "average.";
     g.drawText("Extra range", 400, 495, 100, 30, Justification::centredLeft);
-    g.drawText(p.role == 4
-                   ? p.report()
-                   : String("Link only on an aux receiving a unity post-fader "
-                            "send. Set its output to No Output."),
-               20, 540, 780, 30, Justification::centredLeft);
+
+    if (p.role == 4) {
+      auto rows = p.readings();
+      auto label = [&](String text, int col, int y, int width) {
+        g.drawText(text, col, y, width, 24, Justification::centredLeft);
+      };
+      g.setColour(Colour(0xff7dc5a9));
+      label("BALANCE  /  dB vs mix", 25, 535, 184);
+      label("Source", 210, 535, 100);
+      label("Your mix", 330, 535, 100);
+      label("Reference", 445, 535, 100);
+      label("Difference", 570, 535, 200);
+      const char *names[] = {"Drums", "Bass", "Guitars / other", "Vocals"};
+      auto fmt = [](float d) {
+        return std::isfinite(d) ? String(d, 1) + " dB" : String("--");
+      };
+      for (int i = 0; i < 4; i++) {
+        auto row = rows[i];
+        int y = 562 + 28 * i;
+        g.setColour(Colour(0xff202a35));
+        g.fillRoundedRectangle(20.f, float(y), 780.f, 25.f, 4.f);
+        g.setColour(Colours::white);
+        label(names[i], 25, y, 180);
+        label(row.count == 0  ? "No link"
+              : row.count > 1 ? "Multiple"
+              : row.post      ? "Post-fader"
+                              : "Pre-fader",
+              210, y, 110);
+        if (row.count != 1)
+          row.live = NAN;
+        label(fmt(row.live), 330, y, 105);
+        label(fmt(row.target), 445, y, 110);
+        float d = row.live - row.target;
+        if (std::isfinite(d)) {
+          g.setColour(Colour(std::abs(d) < 1 ? 0xff7dc5a9 : 0xfff1bb70));
+          label(String(std::abs(d), 1) + (d > 0   ? " high"
+                                          : d < 0 ? " low"
+                                                  : " even"),
+                570, y, 105);
+          float w = jlimit(-54.f, 54.f, d * 5);
+          g.fillRect(730.f + jmin(0.f, w), float(y + 9), std::abs(w), 6.f);
+          g.setColour(Colours::white);
+          g.drawVerticalLine(730, float(y + 5), float(y + 19));
+        } else
+          label(row.count > 1                ? "Use one instance"
+                : row.count == 0             ? "Select role on bus"
+                : !std::isfinite(row.target) ? "Load songs"
+                                             : "Play both buses",
+                570, y, 215);
+      }
+    } else {
+      g.drawText("Amber = your bus    /    Green = separated target    /    "
+                 "Difference below in dB (+ means louder)",
+                 20, 535, 780, 26, Justification::centredLeft);
+      if (!refs.empty() && p.frames > 0)
+        for (int b = 0; b < B; b++) {
+          float d = x[b] - mid[b];
+          int left = 20 + 56 * b;
+          g.setColour(Colour(0xff9daab7));
+          g.drawText(String(int(hz[b])), left, 565, 54, 22,
+                     Justification::centred);
+          g.setColour(
+              Colour(x[b] < lo[b] || x[b] > hi[b] ? 0xfff1bb70 : 0xff7dc5a9));
+          g.drawText((d > 0 ? "+" : "") + String(d, 1), left, 589, 54, 22,
+                     Justification::centred);
+        }
+      g.setColour(Colours::white);
+      g.drawText(
+          "Place after your EQ. The mix bus sees this insert before the fader.",
+          20, 617, 780, 25, Justification::centredLeft);
+      g.drawText("For actual fader moves, use a unity post-fader send to a "
+                 "silent aux and tick On post-fader aux there.",
+                 20, 645, 780, 25, Justification::centredLeft);
+    }
     g.drawText(moves, 20, 420, 790, 30, Justification::centredLeft);
   }
 };

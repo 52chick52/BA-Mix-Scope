@@ -30,3 +30,17 @@ if __name__ == "__main__" and "--separate" in __import__("sys").argv:
             assert len(target['eq']) == 14 and np.isfinite(target['eq']).all()
             assert np.isfinite(target['db'])
         print('Separated generated audio into four stems and measured five targets')
+        import json
+        from References import batch
+        folder = Path(tmp)/"Rock refs"
+        folder.mkdir()
+        mp3 = folder/"Test song.MP3"
+        sf.write(mp3,tone[0]*0.35,44100,format="MP3")
+        job = Path(tmp)/"job"
+        job.mkdir()
+        (job/"files.json").write_text(json.dumps([str(folder),str(song),str(mp3)]))
+        batch(job)
+        data = json.loads((job/"ready.json").read_text())
+        assert len(data["songs"]) == 2
+        assert all(len(row["drums"]["eq"]) == 14 for row in data["songs"].values())
+        print("Folder with MP3 plus WAV produced two references after deduplication")
