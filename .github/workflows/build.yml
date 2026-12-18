@@ -1,0 +1,28 @@
+name: Build Audio Unit
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+      - name: Build
+        run: cmake --build build --config Release --target BAMixScope_AU --parallel 3
+      - name: Package
+        run: |
+          COMPONENT="$(find build -type d -name 'BA Mix Scope.component' -print -quit)"
+          test -n "$COMPONENT"
+          codesign --force --deep --sign - "$COMPONENT"
+          mkdir -p staging/Library/Audio/Plug-Ins/Components
+          ditto "$COMPONENT" "staging/Library/Audio/Plug-Ins/Components/BA Mix Scope.component"
+          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.1.0 --install-location / "BA Mix Scope.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BA-Mix-Scope-Intel
+          path: BA Mix Scope.pkg
