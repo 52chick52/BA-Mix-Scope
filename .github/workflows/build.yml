@@ -12,6 +12,14 @@ jobs:
       - uses: actions/checkout@v5
       - name: Test recommendations
         run: clang++ -std=c++17 Test.cpp -o check && ./check
+      - name: Build and test native manager
+        run: |
+          app="staging/Applications/BA Reference Manager.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp Manager.plist "$app/Contents/Info.plist"
+          swiftc -parse-as-library -target x86_64-apple-macosx12.0 -O Manager.swift -o "$app/Contents/MacOS/Manager"
+          codesign --force --sign - "$app"
+          "$app/Contents/MacOS/Manager" --test
       - name: Configure
         run: CMAKE_BUILD_PARALLEL_LEVEL=3 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
       - name: Build
@@ -31,10 +39,11 @@ jobs:
           cp tools/bin/uv References.py test_reference.py "$helper/"
           cp Prepare.command "$helper/Prepare References.command"
           chmod 755 "$helper/"{uv,*.command}
-          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.5.0 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --root staging --identifier com.badactress.mixscope --version 0.6.0 --install-location / "BA Mix Scope.pkg"
       - name: Install and validate Intel AU
         run: |
           sudo installer -pkg "BA Mix Scope.pkg" -target /
+          "/Applications/BA Reference Manager.app/Contents/MacOS/Manager" --test
           killall -9 AudioComponentRegistrar || true
           sleep 3
           arch -x86_64 /usr/bin/auval -v aufx Basc BaMx

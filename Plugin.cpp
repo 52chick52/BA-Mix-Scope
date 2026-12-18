@@ -61,7 +61,7 @@ public:
   Meter meter;
   balance::Levels levels;
   float margin = 1;
-  bool send = false;
+  bool send = false, flat = false;
 
   int seen = 0, version = 0;
   std::vector<float> masters;
@@ -316,6 +316,7 @@ public:
     o->setProperty("role", role);
     o->setProperty("margin", margin);
     o->setProperty("send", send);
+    o->setProperty("flat", flat);
     o->setProperty("trimDb", meter.trimDb.load());
     Array<var> lv;
     for (auto &group : levels) {
@@ -377,6 +378,7 @@ public:
     auto v = JSON::parse(String::fromUTF8(static_cast<const char *>(d), n));
     role = jlimit(0, 4, int(v.getProperty("role", 0)));
     send = bool(v.getProperty("send", false));
+    flat = bool(v.getProperty("flat", false));
     sync();
     float restored = float(v.getProperty("trimDb", 0));
     meter.trimDb = role < 4 && !send && std::isfinite(restored)
@@ -405,6 +407,50 @@ class Editor : public AudioProcessorEditor, private Timer {
       clear{"Clear targets"}, restart{"Reset average"};
   Label status;
   Slider margin;
+  ToggleButton flat{"Flat target"};
+  TextButton mine{"My references"};
+  void browse() {
+    auto dir = File::getSpecialLocation(File::userHomeDirectory)
+                   .getChildFile(
+                       "Library/Application Support/BA Mix Scope/References");
+    auto files = dir.findChildFiles(File::findFiles, false, "*.json");
+    files.sort();
+    PopupMenu menu;
+    menu.addItem(1, "Open BA Reference Manager...");
+    menu.addItem(2, "Load measurements from file...");
+    menu.addSeparator();
+    for (int i = 0; i < files.size(); i++)
+      menu.addItem(i + 3, files[i].getFileNameWithoutExtension());
+    if (files.isEmpty())
+      menu.addItem(3, "No measured references yet", false);
+    menu.showMenuAsync(
+        PopupMenu::Options{}.withTargetComponent(&mine).withMaximumNumColumns(
+            2),
+        [safe = Component::SafePointer<Editor>(this), files](int id) {
+          if (!safe || id == 0)
+            return;
+          if (id == 1) {
+            if (!File("/Applications/BA Reference Manager.app")
+                     .startAsProcess())
+              safe->status.setText("Open BA Reference Manager in Applications.",
+                                   dontSendNotification);
+            return;
+          }
+          if (id == 2) {
+            safe->library.triggerClick();
+            return;
+          }
+          if (id - 3 < files.size()) {
+            auto file = files[id - 3];
+            if (file.existsAsFile()) {
+              safe->importFile(file);
+              safe->status.setText("Shared target   /   " +
+                                       file.getFileNameWithoutExtension(),
+                                   dontSendNotification);
+            }
+          }
+        });
+  }
   std::array<Slider, 4> faders;
   unsigned ticks = 0;
   int cursorX = -1;
@@ -443,6 +489,15 @@ class Editor : public AudioProcessorEditor, private Timer {
 public:
   Editor(Scope &s) : AudioProcessorEditor(s), p(s) {
     setSize(820, 725);
+    addAndMakeVisible(flat);
+    addAndMakeVisible(mine);
+    flat.setToggleState(p.flat, dontSendNotification);
+    flat.onClick = [this] {
+      const ScopedLock lock(p.stateLock);
+      p.flat = flat.getToggleState();
+      repaint();
+    };
+    mine.onClick = [this] { browse(); };
     for (int i = 0; i < 4; i++) {
       auto &f = faders[i];
       addChildComponent(f);
@@ -500,6 +555,7 @@ public:
               return;
             obj->removeProperty("role");
             obj->removeProperty("send");
+            obj->removeProperty("flat");
             obj->removeProperty("trimDb");
             obj->removeProperty("margin");
             bool ok = fc.getResult().replaceWithText(JSON::toString(root));
@@ -693,6 +749,8 @@ public:
   void resized() override {
     for (int i = 0; i < 4; i++)
       faders[i].setBounds(573, 560 + 30 * i, 222, 27);
+    mine.setBounds(638, 12, 162, 30);
+    flat.setBounds(505, 12, 125, 30);
     roles.setBounds(20, 55, 155, 30);
     load.setBounds(183, 55, 88, 30);
     folder.setBounds(277, 55, 78, 30);
@@ -711,6 +769,8 @@ public:
     const ScopedLock lock(p.stateLock);
     poll();
     p.pull();
+    mine.setEnabled(!p.network->busy);
+    flat.setToggleState(p.flat, dontSendNotification);
     load.setEnabled(!p.network->busy);
     folder.setEnabled(!p.network->busy);
     library.setEnabled(!p.network->busy);
@@ -730,18 +790,25 @@ public:
     g.fillAll(Colour(0xff121820));
     g.setColour(Colours::white);
     g.setFont(24);
-    g.drawText("BA MIX SCOPE / Live bus analysis", 20, 12, 780, 35,
-               Justification::centredLeft);
+    g.drawText(p.flat && !p.refs[p.role].empty()
+                   ? "BA MIX SCOPE / Difference in dB"
+                   : "BA MIX SCOPE / Live bus analysis",
+               20, 12, 475, 35, Justification::centredLeft);
     auto r = Rectangle<float>(65, 110, 720, 245);
     auto xx = [&](int b) {
       return r.getX() +
              r.getWidth() * float(std::log(hz[b] / 40.f) / std::log(400.f));
     };
+    auto &refs = p.refs[p.role];
+    bool relative = p.flat && !refs.empty();
     auto yy = [&](float v) {
+      if (relative)
+        return r.getCentreY() - jlimit(-12.f, 12.f, v) * r.getHeight() / 24.f;
       return r.getY() + (24.f - jlimit(-48.f, 24.f, v)) * r.getHeight() / 72.f;
     };
     g.setFont(11);
-    for (int d = -48; d <= 24; d += 12) {
+    for (int d = relative ? -12 : -48; d <= (relative ? 12 : 24);
+         d += relative ? 3 : 12) {
       g.setColour(Colour(0xff394450));
       g.drawHorizontalLine(int(yy(float(d))), r.getX(), r.getRight());
       g.setColour(Colour(0xff9daab7));
@@ -753,7 +820,7 @@ public:
       g.drawText(String(int(hz[b])), int(xx(b)) - 20, 360, 40, 18,
                  Justification::centred);
     }
-    auto &refs = p.refs[p.role];
+
     if (cached != p.version || which != p.role || padding != p.margin ||
         p.frames < lastFrame) {
       cached = p.version;
@@ -771,22 +838,25 @@ public:
           mid[b] = quant(a, .5f);
         }
     }
+    auto plot = [&](float value, int b) {
+      return yy(relative ? value - mid[b] : value);
+    };
     if (!refs.empty()) {
       Path area;
-      area.startNewSubPath(xx(0), yy(lo[0]));
+      area.startNewSubPath(xx(0), plot(lo[0], 0));
       for (int b = 1; b < B; b++)
-        area.lineTo(xx(b), yy(lo[b]));
+        area.lineTo(xx(b), plot(lo[b], b));
       for (int b = B - 1; b >= 0; b--)
-        area.lineTo(xx(b), yy(hi[b]));
+        area.lineTo(xx(b), plot(hi[b], b));
       area.closeSubPath();
       g.setColour(Colour(0xff345e59));
       g.fillPath(area);
     }
     auto line = [&](Curve c, Colour col) {
       Path path;
-      path.startNewSubPath(xx(0), yy(c[0]));
+      path.startNewSubPath(xx(0), plot(c[0], 0));
       for (int b = 1; b < B; b++)
-        path.lineTo(xx(b), yy(c[b]));
+        path.lineTo(xx(b), plot(c[b], b));
       g.setColour(col);
       g.strokePath(path, PathStrokeType(2));
     };

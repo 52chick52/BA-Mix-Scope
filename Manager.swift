@@ -1,0 +1,268 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+struct BandData: Codable, Equatable {
+    let eq: [Double]
+    let db: Double
+}
+typealias Song = [String: BandData]
+struct Library: Codable {
+    var songs: [String: Song]
+    var titles: [String:String]?
+    func validate() throws {
+        guard !songs.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        for song in songs.values {
+            for role in ["master","bass","drums","vocals","other"] {
+                guard let b = song[role], b.eq.count == 14, b.db.isFinite,
+                      b.eq.allSatisfy({ $0.isFinite && abs($0) < 500 }) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            }
+        }
+    }
+}
+struct Pick: Codable, Identifiable {
+    let id: String
+    var title: String
+    var url: URL { URL(string:"https://music.youtube.com/watch?v=" + id)! }
+}
+func videoIDs(_ text:String) -> [String] {
+    let pattern = #"(?i)(?:https?://(?:(?:music\.|www\.|m\.)?youtube\.com/watch\?(?:[^\s"<>]*?&)?v=|youtu\.be/)|^)([a-zA-Z0-9_-]{11})(?=[^a-zA-Z0-9_-]|$)"#
+    let re = try! NSRegularExpression(pattern:pattern,options:.anchorsMatchLines)
+    var unique = Set<String>()
+    return re.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap { match in
+        let id = (text as NSString).substring(with:match.range(at:1))
+        return unique.insert(id).inserted ? id : nil
+    }
+}
+func name(_ url:URL) -> String { url.deletingPathExtension().lastPathComponent }
+struct Store {
+    let root: URL
+    var refs: URL { root.appendingPathComponent("References", isDirectory:true) }
+    var links: URL { root.appendingPathComponent("Picks.json") }
+    func setup() throws { try FileManager.default.createDirectory(at:refs,withIntermediateDirectories:true) }
+    func read(_ url:URL) throws -> Library {
+        let lib = try JSONDecoder().decode(Library.self,from:Data(contentsOf:url))
+        try lib.validate()
+        return lib
+    }
+    @discardableResult func write(_ lib:Library,_ title:String) throws -> URL {
+        try lib.validate()
+        let clean = title.components(separatedBy:CharacterSet(charactersIn:"/:").union(.controlCharacters)).joined(separator:" ").trimmingCharacters(in:CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:".")))
+        let stem = clean.isEmpty ? "Reference" : String(clean.prefix(55))
+        var file = refs.appendingPathComponent(stem+".json")
+        var n = 1
+        let contents = try JSONEncoder().encode(lib)
+        while FileManager.default.fileExists(atPath:file.path) {
+            if let old = try? read(file), old.songs == lib.songs { return file }
+            n += 1
+            file = refs.appendingPathComponent(stem+" (\(n)).json")
+        }
+        try contents.write(to:file,options:.atomic)
+        return file
+    }
+    func combine(_ files:[URL],_ title:String) throws -> URL {
+        var result = Library(songs:[:],titles:[:])
+        for file in files {
+            let lib = try read(file)
+            for k in lib.songs.keys.sorted() {
+                guard let song = lib.songs[k], !result.songs.values.contains(song) else { continue }
+                let id = String(result.songs.count)
+                result.songs[id] = song
+                result.titles?[id] = lib.titles?[k] ?? name(file)
+            }
+        }
+        return try write(result,title)
+    }
+    func publish(_ lib:Library,alias:String? = nil) throws -> [URL] {
+        try lib.validate()
+        return try lib.songs.keys.sorted().map { key in
+            let title = alias ?? lib.titles?[key] ?? "Song "+key
+            return try write(Library(songs:["0":lib.songs[key]!],titles:["0":title]),title)
+        }
+    }
+}
+func selfTest() throws {
+    let store = Store(root:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    try store.setup()
+    defer { try? FileManager.default.removeItem(at:store.root) }
+    let ids = videoIDs("https://music.youtube.com/watch?v=abcdefghijk&list=ABC\nhttps://youtu.be/abcdefghijk\n12345678901,2026")
+    precondition(ids == ["abcdefghijk","12345678901"])
+    var song = Song()
+    for role in ["master","bass","drums","vocals","other"] {
+        song[role] = BandData(eq:Array(repeating:0,count:14),db:-10)
+    }
+    let a = song
+    song["master"] = BandData(eq:Array(repeating:1,count:14),db:-15)
+    let files = try store.publish(Library(songs:["0":a,"1":song],titles:["0":"A","1":"A"]))
+    let blend = try store.combine(files+files,"Rock")
+    let result = try store.read(blend)
+    precondition(result.songs.count == 2 && files[0] != files[1])
+    print("Manager passed link parsing, library publication, duplicate and blend checks")
+}
+
+@MainActor final class Model: ObservableObject {
+    let store = Store(root:FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/BA Mix Scope"))
+    @Published var files = [URL]()
+    @Published var picks = [Pick]()
+    @Published var selected = Set<URL>()
+    @Published var message = "Measured songs and blends appear in My references in Logic."
+    @Published var busy = false
+    @Published var search = ""
+    @Published var title = ""
+    var progress: Timer?
+    init() {
+        do {
+            try store.setup()
+            if FileManager.default.fileExists(atPath:store.links.path) {
+                picks = try JSONDecoder().decode([Pick].self,from:Data(contentsOf:store.links))
+            }
+            refresh()
+        } catch { message = error.localizedDescription }
+    }
+    func refresh(){
+        do {
+            files = try FileManager.default.contentsOfDirectory(at:store.refs,includingPropertiesForKeys:nil).filter{$0.pathExtension=="json"}.sorted{name($0).localizedStandardCompare(name($1)) == .orderedAscending}
+            selected.formIntersection(files)
+        } catch { message = error.localizedDescription }
+    }
+    func savePicks() {
+        do { try JSONEncoder().encode(picks).write(to:store.links,options:.atomic) }
+        catch { message = error.localizedDescription }
+    }
+    func add(_ text:String) {
+        let ids = videoIDs(text).filter { id in !picks.contains(where:{$0.id==id}) }
+        guard !ids.isEmpty else { message = "No new songs. Paste individual track links or copy the track rows from your playlist.";return }
+        picks += ids.map{Pick(id:$0,title:$0)}
+        savePicks()
+        message = "Added \(ids.count) song links. Attach permitted audio to measure each song."
+        Task {
+            for id in ids {
+                let endpoint = URL(string:"https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D"+id)!
+                guard let (data,_) = try? await URLSession.shared.data(from:endpoint),
+                      let meta = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      let label = meta["title"] as? String, let i = picks.firstIndex(where:{$0.id==id}) else { continue }
+                picks[i].title = (meta["author_name"] as? String ?? "YouTube")+" - "+label
+                savePicks()
+            }
+        }
+    }
+    func paste(){
+        let board = NSPasteboard.general
+        var text = board.string(forType:.string) ?? ""
+        if let html = board.string(forType:.html) { text += "\n"+html }
+        add(text)
+    }
+    func csv(){
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        if panel.runModal() == .OK, let url = panel.url, let contents = try? String(contentsOf:url,encoding:.utf8) {
+            add(contents.replacingOccurrences(of:"\"",with:""))
+        }
+    }
+    func blend(){
+        do {
+            let output = try store.combine(files.filter{selected.contains($0)},title)
+            message = "Saved "+name(output)+" in My references."
+            title = ""; selected.removeAll(); refresh()
+        } catch { message = error.localizedDescription }
+    }
+    func analyse(_ pick:Pick? = nil){
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["wav","mp3","aiff","aif","flac"].compactMap{UTType(filenameExtension:$0)}
+        panel.canChooseDirectories = pick == nil
+        panel.allowsMultipleSelection = pick == nil
+        panel.message = pick.map{"Select the matching audio for "+$0.title} ?? "Select audio or folders to analyse on this Mac."
+        guard panel.runModal() == .OK else {return}
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            try JSONEncoder().encode(panel.urls.map{$0.path}).write(to:dir.appendingPathComponent("files.json"))
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath:"/usr/bin/nice")
+            task.arguments = ["-n","10","/Applications/BA Mix Scope/Prepare References.command","--batch",dir.path]
+            task.terminationHandler = { [weak self] _ in
+                DispatchQueue.main.async { self?.finish(dir,pick) }
+            }
+            try task.run()
+            busy = true
+            message = "Starting separation. First use downloads the model. Keep this window open."
+            progress = Timer.scheduledTimer(withTimeInterval:1,repeats:true){ [weak self] _ in
+                if let info = try? String(contentsOf:dir.appendingPathComponent("progress"),encoding:.utf8) {
+                    DispatchQueue.main.async { self?.message = info }
+                }
+            }
+        } catch { message = error.localizedDescription }
+    }
+    func finish(_ dir:URL,_ pick:Pick?) {
+        progress?.invalidate(); busy = false
+        defer { try? FileManager.default.removeItem(at:dir) }
+        do {
+            let lib = try store.read(dir.appendingPathComponent("ready.json"))
+            let output = try store.publish(lib,alias:pick?.title)
+            if let p = pick { picks.removeAll{$0.id==p.id};savePicks() }
+            refresh(); selected = Set(output);search = ""
+            message = (try? String(contentsOf:dir.appendingPathComponent("progress"),encoding:.utf8)) ?? "Ready in My references."
+        } catch { message = "No measurements saved. Check the files and the first-run internet connection." }
+    }
+}
+
+struct Content: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        VStack(alignment:.leading,spacing:16){
+            HStack {
+                Text("BA Reference Manager").font(.title.bold())
+                Spacer()
+                Button("Add audio or folder…"){model.analyse()}.disabled(model.busy).buttonStyle(.borderedProminent)
+            }
+            HStack{
+                Link("YouTube Music",destination:URL(string:"https://music.youtube.com/")!)
+                Button("Paste song links"){ model.paste() }
+                Button("Playlist CSV…"){ model.csv() }
+                Spacer()
+                Button("Show library"){NSWorkspace.shared.open(model.store.refs)}
+                Button("Refresh"){model.refresh()}
+            }
+            Text("YouTube Music supplies links and titles only. Attach matching audio you can use for analysis.").foregroundColor(.secondary)
+            TextField("Search titles and blends",text:$model.search).textFieldStyle(.roundedBorder)
+            List {
+                Section(header:Text("Ready in Mix Scope   ·   \(model.files.count)")){
+                    ForEach(model.files.filter{model.search.isEmpty || name($0).localizedCaseInsensitiveContains(model.search)},id:\.self){ file in
+                        Toggle(name(file),isOn:Binding(get:{model.selected.contains(file)},set:{ on in
+                            if on {model.selected.insert(file)} else {model.selected.remove(file)}
+                        })).toggleStyle(.checkbox)
+                    }
+                }
+                Section(header:Text("Needs audio   ·   \(model.picks.count)")){
+                    ForEach(model.picks.filter{model.search.isEmpty || $0.title.localizedCaseInsensitiveContains(model.search)}){ pick in
+                        HStack {
+                            Link(pick.title,destination:pick.url).lineLimit(1)
+                            Spacer()
+                            Button("Attach audio…"){model.analyse(pick)}.disabled(model.busy)
+                            Button("Remove"){model.picks.removeAll{$0.id==pick.id};model.savePicks()}
+                        }
+                    }
+                }
+            }
+            HStack{
+                Text("\(model.selected.count) selected")
+                Button("Clear selection"){model.selected.removeAll()}
+                TextField("Blend name, e.g. Modern rock",text:$model.title)
+                Button("Save blend"){model.blend()}.disabled(model.selected.count<2 || model.title.trimmingCharacters(in:.whitespaces).isEmpty)
+            }
+            HStack {
+                if model.busy {ProgressView().controlSize(.small)}
+                Text(model.message).foregroundColor(.secondary).lineLimit(2)
+            }.frame(height:34)
+        }.padding(24).frame(minWidth:780,minHeight:530)
+    }
+}
+@main struct Manager: App {
+    @StateObject private var model = Model()
+    init(){
+        if CommandLine.arguments.contains("--test") {try! selfTest();exit(0)}
+    }
+    var body: some Scene {WindowGroup {Content(model:model)}}
+}

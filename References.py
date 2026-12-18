@@ -106,6 +106,7 @@ def batch(directory):
     cache.mkdir(parents=True,exist_ok=True)
     torch.set_num_threads(2)
     songs = {}
+    titles = {}
     model = None
     for i, path in enumerate(files):
         progress.write_text(f'Preparing {i+1} of {len(files)}   {path.name}')
@@ -123,11 +124,12 @@ def batch(directory):
                 tmp.write_text(json.dumps(data,allow_nan=False))
                 tmp.replace(saved)
             songs[str(i)] = data
+            titles[str(i)] = path.stem
         except Exception as exc:
             print(path.name, exc, flush=True)
     progress.write_text(f'Loaded {len(songs)} of {len(files)} songs.  '+('Some files failed. Check the format.' if len(songs)<len(files) else 'Shared across buses.'))
     if songs:
-        (root/'ready.json').write_text(json.dumps({'songs':songs},allow_nan=False))
+        (root/'ready.json').write_text(json.dumps({'songs':songs,'titles':titles},allow_nan=False))
 
 
 if __name__ == '__main__':
