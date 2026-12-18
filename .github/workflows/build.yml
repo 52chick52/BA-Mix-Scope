@@ -9,11 +9,11 @@ jobs:
   build:
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Test recommendations
         run: clang++ -std=c++17 Test.cpp -o check && ./check
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+        run: CMAKE_BUILD_PARALLEL_LEVEL=3 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
       - name: Build
         run: cmake --build build --config Release --target BAMixScope_AU --parallel 3
       - name: Package
@@ -22,7 +22,7 @@ jobs:
           test -n "$COMPONENT"
           codesign --force --deep --sign - "$COMPONENT"
           codesign --verify --strict "$COMPONENT"
-          lipo -verify_arch x86_64 "$COMPONENT/Contents/MacOS/BA Mix Scope"
+          lipo "$COMPONENT/Contents/MacOS/BA Mix Scope" -verify_arch x86_64
           mkdir -p staging/Library/Audio/Plug-Ins/Components
           ditto "$COMPONENT" "staging/Library/Audio/Plug-Ins/Components/BA Mix Scope.component"
           helper="staging/Applications/BA Mix Scope"
@@ -42,7 +42,7 @@ jobs:
         run: |
           clang++ -std=c++17 Render.cpp -framework AudioToolbox -o render
           ./render
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: BA-Mix-Scope-Intel
           path: BA Mix Scope.pkg
