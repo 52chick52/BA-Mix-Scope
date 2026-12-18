@@ -1,3 +1,4 @@
+#include "Fit.h"
 #include "Balance.h"
 #include <algorithm>
 #include <array>
@@ -890,9 +891,9 @@ public:
         moves.clear();
         lastFrame = p.frames;
         auto x = p.live(true);
-        for (auto move : balance::suggest(hz, x, lo, hi)) {
+        for (auto move : balance::fit(hz, x, lo, hi, p.sr)) {
           moves += String(int(move.frequency)) +
-                   " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 1) +
+                   " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 2) +
                    " dB  Q " + String(move.q, 2) + "    ";
         }
         if (moves.isEmpty())

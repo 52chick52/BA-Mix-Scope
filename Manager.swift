@@ -37,13 +37,35 @@ func videoIDs(_ text:String) -> [String] {
     }
 }
 func name(_ url:URL) -> String { url.deletingPathExtension().lastPathComponent }
+struct SavedProfile: Codable {
+    let refs: [[[Double]]]
+    let levels: [[Double]]
+    let masters: [Double]
+    func convert() throws -> Library {
+        let roles = ["drums","bass","other","vocals","master"]
+        let db = levels + [masters]
+        guard refs.count == roles.count, db.count == roles.count, !masters.isEmpty,
+              refs.allSatisfy({$0.count == masters.count}),
+              db.allSatisfy({$0.count == masters.count}) else { throw CocoaError(.fileReadCorruptFile) }
+        var library = Library(songs:[:])
+        for i in masters.indices {
+            var song = Song()
+            for k in roles.indices { song[roles[k]] = BandData(eq:refs[k][i],db:db[k][i]) }
+            library.songs[String(i)] = song
+        }
+        return library
+    }
+}
 struct Store {
     let root: URL
     var refs: URL { root.appendingPathComponent("References", isDirectory:true) }
     var links: URL { root.appendingPathComponent("Picks.json") }
     func setup() throws { try FileManager.default.createDirectory(at:refs,withIntermediateDirectories:true) }
     func read(_ url:URL) throws -> Library {
-        let lib = try JSONDecoder().decode(Library.self,from:Data(contentsOf:url))
+        let data = try Data(contentsOf:url)
+        let lib:Library
+        if let decoded = try? JSONDecoder().decode(Library.self,from:data) { lib = decoded }
+        else { lib = try JSONDecoder().decode(SavedProfile.self,from:data).convert() }
         try lib.validate()
         return lib
     }
@@ -93,6 +115,9 @@ func selfTest() throws {
     for role in ["master","bass","drums","vocals","other"] {
         song[role] = BandData(eq:Array(repeating:0,count:14),db:-10)
     }
+    let profile = SavedProfile(refs:Array(repeating:[Array(repeating:0.0,count:14)],count:5), levels:Array(repeating:[-10.0],count:4),masters:[-10.0])
+    let converted = try profile.convert()
+    precondition(converted.songs["0"] == song)
     let a = song
     song["master"] = BandData(eq:Array(repeating:1,count:14),db:-15)
     let files = try store.publish(Library(songs:["0":a,"1":song],titles:["0":"A","1":"A"]))
@@ -168,6 +193,19 @@ func selfTest() throws {
             title = ""; selected.removeAll(); refresh()
         } catch { message = error.localizedDescription }
     }
+    func importProfiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else {return}
+        var count = 0
+        for url in panel.urls {
+            do { try store.write(store.read(url), name(url)); count += 1 }
+            catch { continue }
+        }
+        refresh()
+        message = "Imported \(count) of \(panel.urls.count) libraries. A complete set of five roles and levels is required."
+    }
     func analyse(_ pick:Pick? = nil){
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["wav","mp3","aiff","aif","flac"].compactMap{UTType(filenameExtension:$0)}
@@ -215,6 +253,7 @@ struct Content: View {
             HStack {
                 Text("BA Reference Manager").font(.title.bold())
                 Spacer()
+                Button("Import profiles…"){model.importProfiles()}
                 Button("Add audio or folder…"){model.analyse()}.disabled(model.busy).buttonStyle(.borderedProminent)
             }
             HStack{
