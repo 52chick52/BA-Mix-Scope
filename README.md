@@ -1,19 +1,36 @@
-# BA Mix Scope 0.5.0 for Intel Macs
+# BA Mix Scope 0.6.1 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50293011188) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50295944250) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
 5. On your drum group, insert BA Mix Scope **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Play a comparable passage. Amber shows your drums. A positive number below a frequency means your bus has more energy there relative to its own tonal balance. Make small moves in your own EQ and watch the amber line respond.
 6. Repeat for **Bass**, **Guitars / other** and **Vocals**. You only load the song once. Demucs groups guitars, keys and other accompaniment together. Separation is an estimate, especially with dense or heavily mastered records.
 
+## Build a catalogue outside Logic
+
+Open **BA Reference Manager** in Applications. You can also launch it from **My references** in the AU.
+
+- **YouTube Music** opens your browser. Copy individual song links, then click **Paste song links**. You can paste multiple links together or use **Playlist CSV** with a Google Takeout playlist export containing video IDs. A playlist URL alone cannot supply the track list. Titles are requested from YouTube using the video IDs. If metadata is unavailable, you will see the ID. No account credentials are needed.
+- **Needs audio** stores your shortlist. Links contain no audio or measurements. Use **Attach audio** with the matching recording where permitted. There is no streaming download or real-time playback capture. Without authorised files or precomputed profiles, links alone cannot build a target.
+- **Add audio or folder** measures a batch in the background. Leave the app open. **Import profiles** reuses complete Mix Scope JSON libraries with all five roles and level data. The AU's **Load library** still supports partial sets.
+- Under **Ready in Mix Scope**, select the songs, give the collection a name and click **Save blend**. The selection can include earlier blends. Identical measurement records count once. Saving a blend creates a snapshot.
+- In Logic choose **My references** to find the songs and blends. The list refreshes each time you open it. Choose a target to share with the current buses. Adding music to the catalogue leaves the active mix unchanged until you choose it.
+- **Show library** reveals the JSON measurements in Finder under ~/Library/Application Support/BA Mix Scope/References. If Logic cannot see that directory automatically, use **Load library** to select a file manually. The manager stores references locally and does not store copies of the audio.
+
+## Flat target
+
+With a target selected, tick **Flat target**. The reference median at each frequency becomes zero. The shaded band shows the middle half of the references plus your Extra range allowance. With just one song the width comes from Extra range. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
+
 ## Blends and EQ guidance
 
 Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the tonal difference in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
+
+The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. It limits each move to ±4 dB. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, transients, compression, stereo width, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
 
 ## Get a reliable drum reading
 
