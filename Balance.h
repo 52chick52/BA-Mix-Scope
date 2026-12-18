@@ -65,3 +65,48 @@ std::vector<Move> suggest(const Curve &hz, const Curve &live, const Curve &low,
   return moves;
 }
 } // namespace balance
+
+namespace balance {
+inline double frequency(int x) { return 40. * std::pow(400., (x - 65) / 720.); }
+inline int relative(const Levels &levels, std::array<float, 4> &live,
+                    std::array<float, 4> &target) {
+  target.fill(NAN);
+  float sum = 0;
+  int count = 0;
+  for (int i = 0; i < 4; i++) {
+    if (levels[i].empty() || !std::isfinite(live[i])) {
+      live[i] = NAN;
+      continue;
+    }
+    sum += live[i];
+    count++;
+  }
+  if (count < 2) {
+    live.fill(NAN);
+    return count;
+  }
+  // Centre each song before blending so mastering loudness has no vote.
+  size_t songs = levels[0].max_size();
+  for (int i = 0; i < 4; i++)
+    if (std::isfinite(live[i]))
+      songs = std::min(songs, levels[i].size());
+  std::vector<float> centres(songs);
+  for (int i = 0; i < 4; i++)
+    if (std::isfinite(live[i]))
+      for (size_t k = 0; k < songs; k++)
+        centres[k] += levels[i][k] / count;
+  float ref = 0;
+  for (int i = 0; i < 4; i++)
+    if (std::isfinite(live[i])) {
+      live[i] -= sum / count;
+      auto values = centres;
+      for (size_t k = 0; k < songs; k++)
+        values[k] = levels[i][k] - centres[k];
+      target[i] = median(values);
+      ref += target[i];
+    }
+  for (auto &v : target)
+    v -= ref / count;
+  return count;
+}
+} // namespace balance

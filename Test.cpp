@@ -23,4 +23,18 @@ int main() {
   assert(moves[1].frequency == 250 && moves[1].gain == -4 &&
          moves[1].q > moves[0].q);
   assert(balance::suggest(freq, flat, flat, flat).empty());
+
+  assert(balance::frequency(65) == 40 && balance::frequency(785) == 16000);
+  assert(std::abs(balance::frequency(425) - 800) < 0.01);
+  balance::Levels stems;
+  stems[0] = {-10, -13, -24};
+  stems[1] = {-16, -19, -30};
+  std::array<float, 4> target;
+  for (float gain : {-30.f, 0.f, 12.f}) {
+    live = {-10 + gain, -12 + gain, NAN, NAN};
+    assert(balance::relative(stems, live, target) == 2);
+    assert(live[0] == 1 && live[1] == -1 && target[0] == 3 && target[1] == -3);
+  }
+  live = {0, NAN, NAN, NAN};
+  assert(balance::relative(stems, live, target) == 1 && std::isnan(live[0]));
 }

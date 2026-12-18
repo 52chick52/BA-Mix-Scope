@@ -7,6 +7,8 @@
 #include <juce_dsp/juce_dsp.h>
 using namespace juce;
 struct Meter {
+  std::atomic<float> trimDb{0};
+  std::function<void()> changed;
   std::atomic<bool> post{false};
   std::atomic<int> source{-1};
   std::atomic<float> power{0};
@@ -30,7 +32,13 @@ constexpr int N = 8192, B = 14;
 using Curve = std::array<float, B>;
 constexpr Curve hz = {40,   63,   100,  160,  250,  400,   630,
                       1000, 1600, 2500, 4000, 6300, 10000, 16000};
-class Scope : public AudioProcessor {
+class Scope : public AudioProcessor, private AsyncUpdater {
+  void handleAsyncUpdate() override {
+    updateHostDisplay(
+        AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(
+            true));
+  }
+
 public:
   Scope()
       : AudioProcessor(
@@ -38,11 +46,13 @@ public:
                 .withInput("Input", AudioChannelSet::stereo(), true)
                 .withOutput("Output", AudioChannelSet::stereo(), true)) {
     const ScopedLock guard(network->mutex);
+    meter.changed = [this] { triggerAsyncUpdate(); };
     network->meters.push_back(&meter);
     sync();
     pull();
   }
   ~Scope() override {
+    cancelPendingUpdate();
     const ScopedLock guard(network->mutex);
     auto &list = network->meters;
     list.erase(std::remove(list.begin(), list.end(), &meter), list.end());
@@ -74,8 +84,41 @@ public:
     }
   }
   void sync() {
+    const ScopedLock guard(network->mutex);
+    if (meter.source.load() != role || meter.post.load() != send) {
+      meter.trimDb = 0;
+      meter.power = 0;
+    }
     meter.post = send;
     meter.source = role;
+  }
+
+  // Control only a unique instrument insert. Never change a silent monitor
+  // return.
+  bool remote(int index, float &db, bool write) {
+    const ScopedLock guard(network->mutex);
+    if (role != 4 || index < 0 || index >= 4)
+      return false;
+    int mastersFound = 0;
+    Meter *target = nullptr;
+    for (auto *m : network->meters) {
+      int id = m->source.load();
+      if (id == 4)
+        ++mastersFound;
+      if (id != index || m->post.load())
+        continue;
+      if (target)
+        return false;
+      target = m;
+    }
+    if (!target || mastersFound != 1)
+      return false;
+    if (write) {
+      target->trimDb = jlimit(-12.f, 6.f, db);
+      target->changed();
+    } else
+      db = target->trimDb.load();
+    return true;
   }
   struct Row {
     float live = NAN, target = NAN;
@@ -91,7 +134,7 @@ public:
       return now - m->stamp.load() < 750 && v > 1e-8f ? 10.f * std::log10(v)
                                                       : float(NAN);
     };
-    float master = db(&meter);
+
     for (auto *m : network->meters) {
       int i = m->source.load();
       if (i < 0 || i >= 4)
@@ -103,16 +146,17 @@ public:
       if (!row.post && post)
         row = Row{};
       row.post = post;
-      row.live = db(m) - master;
+      row.live = db(m);
       ++row.count;
     }
+
+    std::array<float, 4> live{}, target{};
+    for (int i = 0; i < 4; i++)
+      live[i] = rows[i].count == 1 ? rows[i].live : float(NAN);
+    balance::relative(levels, live, target);
     for (int i = 0; i < 4; i++) {
-      if (masters.empty() || levels[i].size() != masters.size())
-        continue;
-      auto diff = levels[i];
-      for (size_t k = 0; k < diff.size(); k++)
-        diff[k] -= masters[k];
-      rows[i].target = balance::median(diff);
+      rows[i].live = live[i];
+      rows[i].target = target[i];
     }
     return rows;
   }
@@ -143,6 +187,19 @@ public:
            (l.getMainOutputChannelSet() == AudioChannelSet::mono() ||
             l.getMainOutputChannelSet() == AudioChannelSet::stereo());
   }
+
+  SmoothedValue<float> gain;
+  float requested = 0;
+  std::atomic<bool> flush{false};
+  int durationFrames() const { return int(std::ceil(20.0 * sr / N)); }
+  void resetMeasurement() {
+    frames = 0;
+    energy.fill(0);
+    average.fill(0);
+    slot = 0;
+    flush = true;
+    ++version;
+  }
   void prepareToPlay(double s, int) override {
     const ScopedLock lock(stateLock);
     sr = s;
@@ -150,8 +207,10 @@ public:
       first[b] = jlimit(1, N / 2, int(std::ceil(hz[b] / 1.26f * N / s)));
       last[b] = jlimit(1, N / 2, int(std::ceil(hz[b] * 1.26f * N / s)));
     }
-    frames = 0;
-    energy.fill(0);
+    resetMeasurement();
+    requested = meter.trimDb.load();
+    gain.reset(s, 0.025);
+    gain.setCurrentAndTargetValue(Decibels::decibelsToGain(requested));
     meter.power = 0;
     pos = 0;
     slot = 0;
@@ -161,7 +220,20 @@ public:
   }
   void releaseResources() override {}
   void processBlock(AudioBuffer<float> &a, MidiBuffer &) override {
-    if (meter.source.load() >= 0 && a.getNumChannels() && a.getNumSamples()) {
+    int source = meter.source.load();
+    if (source >= 0 && source < 4 && !meter.post.load()) {
+      float goal = meter.trimDb.load();
+      if (goal != requested) {
+        requested = goal;
+        gain.setTargetValue(Decibels::decibelsToGain(goal));
+      }
+      if (gain.isSmoothing() || requested != 0)
+        gain.applyGain(a, a.getNumSamples());
+    } else if (requested != 0 || gain.isSmoothing()) {
+      requested = 0;
+      gain.setCurrentAndTargetValue(1.f);
+    }
+    if (source >= 0 && source < 4 && a.getNumChannels() && a.getNumSamples()) {
       float power = 0;
       for (int c = 0; c < a.getNumChannels(); c++) {
         auto rms = a.getRMSLevel(c, 0, a.getNumSamples());
@@ -176,6 +248,8 @@ public:
     if (!active.load() || a.getNumChannels() == 0)
       return;
 
+    if (flush.exchange(false))
+      pos = 0;
     for (int i = 0; i < a.getNumSamples();) {
       auto n = jmin(N - pos, a.getNumSamples() - i);
       for (int c = 0; c < 2; c++)
@@ -214,10 +288,10 @@ public:
       float alpha = 1.0f / float(jmin(frames + 1, 5));
       for (int b = 0; b < B; b++)
         energy[b] = energy[b] * (1 - alpha) + p[b] * alpha;
-      float slow =
-          jmax(1.f / (frames + 1), float(1 - std::exp(-N / (8.0 * sr))));
-      for (int b = 0; b < B; b++)
-        average[b] += slow * (p[b] - average[b]);
+      if (frames < durationFrames()) {
+        for (int b = 0; b < B; b++)
+          average[b] += (p[b] - average[b]) / float(frames + 1);
+      }
       frames = jmin(frames + 1, 1000000);
     }
   }
@@ -242,6 +316,7 @@ public:
     o->setProperty("role", role);
     o->setProperty("margin", margin);
     o->setProperty("send", send);
+    o->setProperty("trimDb", meter.trimDb.load());
     Array<var> lv;
     for (auto &group : levels) {
       Array<var> row;
@@ -269,13 +344,7 @@ public:
     MemoryOutputStream out(m, false);
     out << JSON::toString(var(o.get()));
   }
-  void setStateInformation(const void *d, int n) override {
-    const ScopedLock lock(stateLock);
-    auto v = JSON::parse(String::fromUTF8(static_cast<const char *>(d), n));
-    role = jlimit(0, 4, int(v.getProperty("role", 0)));
-    send = bool(v.getProperty("send", false));
-    sync();
-    margin = jlimit(0.f, 6.f, float(v.getProperty("margin", 1)));
+  void readLibrary(const var &v) {
     levels = {};
     masters.clear();
     auto db = v.getProperty("masters", var());
@@ -302,6 +371,19 @@ public:
               refs[g].push_back(c);
             }
       }
+  }
+  void setStateInformation(const void *d, int n) override {
+    const ScopedLock lock(stateLock);
+    auto v = JSON::parse(String::fromUTF8(static_cast<const char *>(d), n));
+    role = jlimit(0, 4, int(v.getProperty("role", 0)));
+    send = bool(v.getProperty("send", false));
+    sync();
+    float restored = float(v.getProperty("trimDb", 0));
+    meter.trimDb = role < 4 && !send && std::isfinite(restored)
+                       ? jlimit(-12.f, 6.f, restored)
+                       : 0.f;
+    margin = jlimit(0.f, 6.f, float(v.getProperty("margin", 1)));
+    readLibrary(v);
     ++version;
     if (role == 4 && !refs[4].empty())
       publish();
@@ -323,6 +405,31 @@ class Editor : public AudioProcessorEditor, private Timer {
       clear{"Clear targets"}, restart{"Reset average"};
   Label status;
   Slider margin;
+  std::array<Slider, 4> faders;
+  unsigned ticks = 0;
+  int cursorX = -1;
+  void refreshFaders() {
+    for (int i = 0; i < 4; i++) {
+      auto &f = faders[i];
+      float v = 0;
+      bool enabled = p.remote(i, v, false);
+      f.setVisible(enabled);
+      if (enabled && !f.isMouseButtonDown())
+        f.setValue(v, dontSendNotification);
+    }
+  }
+  void mouseMove(const MouseEvent &e) override {
+    int x = e.x >= 65 && e.x <= 785 && e.y >= 110 && e.y <= 355 ? e.x : -1;
+    if (x != cursorX) {
+      cursorX = x;
+      repaint();
+    }
+  }
+  void mouseExit(const MouseEvent &) override {
+    cursorX = -1;
+    repaint();
+  }
+
   ToggleButton send{"On post-fader aux"};
   TextButton save{"Save library"};
   std::unique_ptr<FileChooser> chooser;
@@ -335,7 +442,23 @@ class Editor : public AudioProcessorEditor, private Timer {
 
 public:
   Editor(Scope &s) : AudioProcessorEditor(s), p(s) {
-    setSize(820, 690);
+    setSize(820, 725);
+    for (int i = 0; i < 4; i++) {
+      auto &f = faders[i];
+      addChildComponent(f);
+      f.setRange(-12, 6, 0.1);
+      f.setSliderStyle(Slider::LinearHorizontal);
+      f.setTextBoxStyle(Slider::TextBoxRight, true, 66, 22);
+      f.setTextValueSuffix(" dB");
+      f.setDoubleClickReturnValue(true, 0);
+      f.setScrollWheelEnabled(false);
+      f.setColour(Slider::trackColourId, Colour(0xff7dc5a9));
+      f.onValueChange = [this, i] {
+        float value = float(faders[i].getValue());
+        p.remote(i, value, true);
+      };
+    }
+    refreshFaders();
     addAndMakeVisible(folder);
     addAndMakeVisible(library);
     send.setVisible(p.role != 4);
@@ -377,6 +500,7 @@ public:
               return;
             obj->removeProperty("role");
             obj->removeProperty("send");
+            obj->removeProperty("trimDb");
             obj->removeProperty("margin");
             bool ok = fc.getResult().replaceWithText(JSON::toString(root));
             safe->status.setText(ok ? "Saved library" : "Save failed",
@@ -389,7 +513,7 @@ public:
     roles.onChange = [this] {
       const ScopedLock lock(p.stateLock);
       p.role = jlimit(0, 4, roles.getSelectedId() - 1);
-      p.frames = 0;
+      p.resetMeasurement();
       p.send = false;
       p.sync();
     };
@@ -400,8 +524,8 @@ public:
                    "select its role above.",
                    dontSendNotification);
     restart.onClick = [this] {
-      p.frames = 0;
-      p.energy.fill(0);
+      const ScopedLock lock(p.stateLock);
+      p.resetMeasurement();
     };
     clear.onClick = [this] {
       const ScopedLock lock(p.stateLock);
@@ -417,7 +541,7 @@ public:
       if (p.frames >= 4) {
         p.refs[p.role].push_back(p.live(true));
         p.publish();
-        status.setText("Captured current rolling average.",
+        status.setText("Captured measured tonal average.",
                        dontSendNotification);
       }
     };
@@ -434,7 +558,7 @@ public:
           });
     };
     p.active = true;
-    startTimerHz(10);
+    startTimerHz(20);
   }
   ~Editor() override {
     stopTimer();
@@ -517,17 +641,7 @@ public:
     auto root = JSON::parse(f);
     if (root.getProperty("refs", var()).size() == 5) {
       const ScopedLock lock(p.stateLock);
-      auto *obj = root.getDynamicObject();
-
-      obj->setProperty("send", p.send);
-      obj->setProperty("margin", p.margin);
-
-      auto old = p.role;
-      obj->setProperty("role", 4);
-      auto str = JSON::toString(root);
-      p.setStateInformation(str.toRawUTF8(), int(str.getNumBytesAsUTF8()));
-      p.role = old;
-      p.sync();
+      p.readLibrary(root);
       p.publish();
       status.setText("Loaded library", dontSendNotification);
       return;
@@ -577,6 +691,8 @@ public:
                    dontSendNotification);
   }
   void resized() override {
+    for (int i = 0; i < 4; i++)
+      faders[i].setBounds(573, 560 + 30 * i, 222, 27);
     roles.setBounds(20, 55, 155, 30);
     load.setBounds(183, 55, 88, 30);
     folder.setBounds(277, 55, 78, 30);
@@ -585,7 +701,7 @@ public:
     clear.setBounds(609, 55, 90, 30);
     clear.setButtonText("Clear role");
     restart.setBounds(705, 55, 95, 30);
-    restart.setButtonText("Reset avg");
+    restart.setButtonText("Measure");
     save.setBounds(20, 495, 140, 30);
     send.setBounds(180, 495, 200, 30);
     margin.setBounds(505, 495, 295, 30);
@@ -602,10 +718,11 @@ public:
     send.setToggleState(p.send, dontSendNotification);
     send.setVisible(p.role != 4);
     margin.setValue(p.margin, dontSendNotification);
+    refreshFaders();
     auto before = p.frames;
     p.analyse();
     if (before != p.frames || cached != p.version || which != p.role ||
-        padding != p.margin || !p.frames || p.role == 4)
+        padding != p.margin || (p.role == 4 && ++ticks % 4 == 0))
       repaint();
   }
   void paint(Graphics &g) override {
@@ -676,16 +793,30 @@ public:
     if (!refs.empty())
       line(mid, Colour(0xff7dc5a9));
     auto x = p.live();
+    if (p.frames >= p.durationFrames())
+      line(p.live(true), Colour(0xff9cbaff));
     if (p.frames > 0)
       line(x, Colour(0xfff1bb70));
     g.setColour(Colours::white);
     g.setFont(14);
-    g.drawText("Amber: live | Green: reference median / middle 50% | " +
+    if (cursorX >= 0) {
+      g.setColour(Colour(0xffeeeeee));
+      g.drawVerticalLine(cursorX, 110, 355);
+      int left = jlimit(65, 689, cursorX - 48);
+      g.setColour(Colour(0xffe9f1fb));
+      g.fillRoundedRectangle(float(left), 115.f, 96.f, 24.f, 4.f);
+      g.setColour(Colour(0xff121820));
+      g.drawText(String(roundToInt(balance::frequency(cursorX))) + " Hz", left,
+                 115, 96, 24, Justification::centred);
+      g.setColour(Colours::white);
+    }
+    g.drawText("Amber: live    /    Green: target    /    Blue: held 20 s "
+               "average    /    " +
                    String(refs.size()) +
                    (refs.size() == 1 ? " reference" : " references"),
                20, 385, 790, 24, Justification::centredLeft);
-    if (!refs.empty() && p.frames >= int(2 * p.sr / N)) {
-      if (lastFrame < 0 || p.frames - lastFrame >= int(3 * p.sr / N)) {
+    if (!refs.empty() && p.frames >= p.durationFrames()) {
+      if (lastFrame < 0) {
         moves.clear();
         lastFrame = p.frames;
         auto x = p.live(true);
@@ -697,9 +828,12 @@ public:
         if (moves.isEmpty())
           moves = "No suggested moves in active bands.";
       }
-    } else
-      moves = "Play audio with a target loaded. EQ advice uses an 8 second "
-              "average.";
+    } else if (refs.empty())
+      moves = "Load a song or library to compare EQ.";
+    else
+      moves = "Measuring   " + String(int(p.frames * N / p.sr)) +
+              " / 20 s     Play a representative passage. Advice holds until "
+              "you press Measure.";
     g.drawText("Extra range", 400, 495, 100, 30, Justification::centredLeft);
 
     if (p.role == 4) {
@@ -708,49 +842,51 @@ public:
         g.drawText(text, col, y, width, 24, Justification::centredLeft);
       };
       g.setColour(Colour(0xff7dc5a9));
-      label("BALANCE  /  dB vs mix", 25, 535, 184);
-      label("Source", 210, 535, 100);
-      label("Your mix", 330, 535, 100);
-      label("Reference", 445, 535, 100);
-      label("Difference", 570, 535, 200);
+      label("BALANCE", 25, 535, 112);
+      label("Source", 145, 535, 100);
+      label("Yours", 245, 535, 80);
+      label("Target", 330, 535, 80);
+      label("Difference", 415, 535, 145);
+      label("Bus trim    /    double-click to zero", 575, 535, 224);
       const char *names[] = {"Drums", "Bass", "Guitars / other", "Vocals"};
       auto fmt = [](float d) {
         return std::isfinite(d) ? String(d, 1) + " dB" : String("--");
       };
       for (int i = 0; i < 4; i++) {
         auto row = rows[i];
-        int y = 562 + 28 * i;
+        int y = 562 + 30 * i;
         g.setColour(Colour(0xff202a35));
         g.fillRoundedRectangle(20.f, float(y), 780.f, 25.f, 4.f);
         g.setColour(Colours::white);
-        label(names[i], 25, y, 180);
+        label(names[i], 25, y, 117);
         label(row.count == 0  ? "No link"
               : row.count > 1 ? "Multiple"
               : row.post      ? "Post-fader"
                               : "Pre-fader",
-              210, y, 110);
-        if (row.count != 1)
-          row.live = NAN;
-        label(fmt(row.live), 330, y, 105);
-        label(fmt(row.target), 445, y, 110);
+              145, y, 95);
+        label(fmt(row.live), 245, y, 80);
+        label(fmt(row.target), 330, y, 80);
         float d = row.live - row.target;
         if (std::isfinite(d)) {
           g.setColour(Colour(std::abs(d) < 1 ? 0xff7dc5a9 : 0xfff1bb70));
-          label(String(std::abs(d), 1) + (d > 0   ? " high"
-                                          : d < 0 ? " low"
-                                                  : " even"),
-                570, y, 105);
-          float w = jlimit(-54.f, 54.f, d * 5);
-          g.fillRect(730.f + jmin(0.f, w), float(y + 9), std::abs(w), 6.f);
-          g.setColour(Colours::white);
-          g.drawVerticalLine(730, float(y + 5), float(y + 19));
+          label(String(std::abs(d), 1) + (std::abs(d) < 0.05 ? " even"
+                                          : d > 0            ? " dB high"
+                                                             : " dB low"),
+                415, y, 145);
         } else
-          label(row.count > 1                ? "Use one instance"
-                : row.count == 0             ? "Select role on bus"
-                : !std::isfinite(row.target) ? "Load songs"
-                                             : "Play both buses",
-                570, y, 215);
+          label(row.count > 1         ? "Duplicate"
+                : row.count == 0      ? "Select role"
+                : p.levels[i].empty() ? "Load songs"
+                                      : "Play 2+ groups",
+                415, y, 145);
+        if (!faders[i].isVisible())
+          label(row.post ? "Use Logic fader" : "One insert per role", 580, y,
+                210);
       }
+      g.setColour(Colours::white);
+      label("Levels relative to active groups. Trim changes audio at the "
+            "instrument insert. Leave Logic faders at 0 dB.",
+            20, 690, 780);
     } else {
       g.drawText("Amber = your bus    /    Green = separated target    /    "
                  "Difference below in dB (+ means louder)",
@@ -769,12 +905,20 @@ public:
         }
       g.setColour(Colours::white);
       g.drawText(
-          "Place after your EQ. The mix bus sees this insert before the fader.",
+          (p.send
+               ? String(
+                     "Post-fader meter only. Adjust the original Logic fader.")
+               : String("Bus trim: ") + String(p.meter.trimDb.load(), 1) +
+                     " dB. Adjust on Mix bus. Leave your Logic fader at 0 dB."),
           20, 617, 780, 25, Justification::centredLeft);
       g.drawText("For actual fader moves, use a unity post-fader send to a "
                  "silent aux and tick On post-fader aux there.",
                  20, 645, 780, 25, Justification::centredLeft);
     }
+    if (p.role != 4)
+      g.drawText("Press Measure to start a new 20 second EQ reading after "
+                 "making changes.",
+                 20, 683, 780, 25, Justification::centredLeft);
     g.drawText(moves, 20, 420, 790, 30, Justification::centredLeft);
   }
 };
