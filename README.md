@@ -1,10 +1,10 @@
-# BA Mix Scope 0.4.0 for Intel Macs
+# BA Mix Scope 0.5.0 for Intel Macs
 
-A meter for comparing your buses with the instruments in recorded music. It never applies EQ, changes gain or moves a fader.
+A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50286439211) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50293011188) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
@@ -13,13 +13,25 @@ A meter for comparing your buses with the instruments in recorded music. It neve
 
 ## Blends and EQ guidance
 
-Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the tonal difference in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. The line responds faster than the advice, which uses roughly eight seconds of smoothing and refreshes about every three seconds of analysed audio. **Reset avg** starts over for a different passage.
+Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the tonal difference in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
 
-**Save library** stores all five sets of targets as JSON. **Load library** opens these measurements without reprocessing songs. Old 0.3.1 saved libraries may lack the full mix level. Reimport the original songs for level comparisons. **Capture reference** adds a tonal curve for the selected role only. **Clear role** clears that role across linked instances.
+## Get a reliable drum reading
+
+On the Drums instance press **Measure** just before the chorus. Keep that window open while you play 20 seconds of active audio. A short section can be looped. The counter counts analysed audio, so silence or slow screen updates can lengthen the wait. Blue is the held average of the measured band powers. It stays fixed along with the suggested moves when playback continues or stops. The reference and range controls can still change the suggestions. Amber and the numbers below the chart follow current audio. Hover over the graph to see the frequency at the pointer. After adjusting your own EQ, press **Measure** and play the same section again. Changing roles or reinitialising the processor starts a fresh measurement.
+
+**Save library** stores all five sets of targets as JSON. **Load library** opens these measurements without reprocessing songs. Bus trims stay with the instrument instance in your project and are excluded from reference libraries. **Capture reference** adds a tonal curve for the selected role only. **Clear role** clears that role across linked instances.
 
 ## Read the mix-bus panel
 
-Each row shows the instrument's RMS level relative to Stereo Out, the same ratio in the references, and how far above or below that target you are. For example, a bus at −8 dB against a −10 dB reference reads 2 dB high. Treat this as a guide. Master processing, arrangement, pan, sends and the part of the song you play all affect the comparison. Stereo Out alone cannot identify the separate buses in your live session.
+Play at least two linked instrument groups together with a separated reference loaded. The mix-bus table compares each active group's RMS level to the mean level in dB of the active groups. Each song uses the same group selection before blending. This removes differences in overall volume between songs. Changing Stereo Out gain does not enter this calculation. If a group drops out, the comparison set can change. Compare similar sections with the same instruments playing.
+
+For example, if drums are 6 dB louder than bass in your track but just 2 dB louder in the reference, the two rows read drums 2 dB high and bass 2 dB low. You could trim drums down 2 dB and raise bass 2 dB. Recheck after a few seconds. Treat these as guides, especially for very quiet stems.
+
+### Use the built-in faders
+
+Insert one scope last on each group and select its role. Leave **On post-fader aux** off for a normal insert. For a new mix, leave group faders at 0 dB. In an existing mix keep track of any fader offsets or automation before changing routing. If you already use a Gain plugin before the scope, its gain is included in the reading. There is no need to remove it.
+
+Use **Bus trim** on the Mix bus instance. This applies real gain at the matching instrument insert, from −12 to +6 dB with a 25 ms ramp. It works with the instrument window closed. Double-click to return to 0 dB. Watch headroom on positive trims. Changing roles or switching to a post-fader monitor resets the trim. Use one Mix bus and one normal insert per role. Duplicate mix controllers or duplicate instrument inserts disable remote adjustment. Logic's own channel faders and automation remain untouched.
 
 - **Pre-fader** is the normal insert reading. It tracks EQ before the meter. Moving the group fader changes Stereo Out but does not directly change this insert's input.
 - **Post-fader** is for measuring actual fader moves. Create a post-fader send at 0 dB on the group to an unused bus. Put the meter on its receiving aux, select the matching role and tick **On post-fader aux**. Set that aux to **No Output** to avoid doubling the mix. Leave the original output unchanged. Confirm the aux receives audio. Ticking the box alone cannot change Logic's routing. This return takes priority over a regular insert of the same role.
