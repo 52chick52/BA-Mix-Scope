@@ -15,4 +15,12 @@ int main() {
   assert(balance::trim(refs, live) == 1);
   assert(balance::bellQ(1000, 1000, 1000) > 2);
   assert(balance::bellQ(1000, 630, 1600) < 1);
+
+  std::array<float, 5> freq{40, 63, 100, 160, 250},
+      signal{-100, -8, -16, -7, 12}, flat{};
+  auto moves = balance::suggest(freq, signal, flat, flat);
+  assert(moves.size() == 2 && moves[0].frequency == 100 && moves[0].gain == 4);
+  assert(moves[1].frequency == 250 && moves[1].gain == -4 &&
+         moves[1].q > moves[0].q);
+  assert(balance::suggest(freq, flat, flat, flat).empty());
 }

@@ -30,4 +30,38 @@ inline int trim(const Levels &targets, std::array<float, 4> &db) {
 inline float bellQ(float centre, float bottom, float top) {
   return std::clamp(centre / (top * 1.26f - bottom / 1.26f), 0.45f, 2.2f);
 }
+
+struct Move {
+  float frequency, gain, q, priority;
+};
+template <class Curve>
+std::vector<Move> suggest(const Curve &hz, const Curve &live, const Curve &low,
+                          const Curve &high) {
+  std::vector<Move> moves;
+  auto peak = *std::max_element(live.begin(), live.end());
+  auto delta = [&](size_t b) {
+    if (live[b] < peak - 45.f)
+      return 0.f;
+    return std::clamp(live[b], low[b], high[b]) - live[b];
+  };
+  for (size_t i = 0; i < live.size();) {
+    float d = delta(i);
+    if (std::abs(d) < 1) {
+      ++i;
+      continue;
+    }
+    size_t first = i, best = i;
+    while (++i < live.size() && delta(i) * (d > 0 ? 1.f : -1.f) >= 1.f)
+      if (std::abs(delta(i)) > std::abs(delta(best)))
+        best = i;
+    auto gain = delta(best);
+    moves.push_back({hz[best], std::clamp(gain, -4.f, 4.f),
+                     bellQ(hz[best], hz[first], hz[i - 1]), std::abs(gain)});
+  }
+  std::stable_sort(moves.begin(), moves.end(),
+                   [](auto a, auto b) { return a.priority > b.priority; });
+  if (moves.size() > 3)
+    moves.resize(3);
+  return moves;
+}
 } // namespace balance

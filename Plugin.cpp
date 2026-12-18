@@ -432,6 +432,7 @@ public:
     for (int d = -48; d <= 24; d += 12) {
       g.setColour(Colour(0xff394450));
       g.drawHorizontalLine(int(yy(float(d))), r.getX(), r.getRight());
+      g.setColour(Colour(0xff9daab7));
       g.drawText(String(d), 15, int(yy(float(d))) - 8, 42, 16,
                  Justification::right);
     }
@@ -479,35 +480,18 @@ public:
     g.setColour(Colours::white);
     g.setFont(14);
     g.drawText("Amber: live | Green: reference median / middle 50% | " +
-                   String(refs.size()) + " references",
+                   String(refs.size()) +
+                   (refs.size() == 1 ? " reference" : " references"),
                20, 385, 790, 24, Justification::centredLeft);
     String moves;
     if (!refs.empty() && p.frames >= 4) {
-      std::vector<std::pair<float, int>> candidates;
-      for (int b = 0; b < B; b++) {
-        float d = jlimit(-4.f, 4.f, jlimit(lo[b], hi[b], x[b]) - x[b]);
-        if (std::abs(d) >= 1)
-          candidates.emplace_back(d, b);
-      }
-      std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) {
-        return std::abs(a.first) > std::abs(b.first);
-      });
-      for (int i = 0; i < jmin(3, int(candidates.size())); i++) {
-        auto [d, b] = candidates[i];
-        moves += String(int(hz[b])) + " Hz: " + (d > 0 ? "+" : "") +
-                 String(d, 1) + " dB  Q ";
-        int left = b, right = b;
-        auto outside = [&](int k) {
-          return d > 0 ? x[k] < lo[k] : x[k] > hi[k];
-        };
-        while (left > 0 && outside(left - 1))
-          --left;
-        while (right + 1 < B && outside(right + 1))
-          ++right;
-        moves += String(balance::bellQ(hz[b], hz[left], hz[right]), 2) + "    ";
+      for (auto move : balance::suggest(hz, x, lo, hi)) {
+        moves += String(int(move.frequency)) +
+                 " Hz: " + (move.gain > 0 ? "+" : "") + String(move.gain, 1) +
+                 " dB  Q " + String(move.q, 2) + "    ";
       }
       if (moves.isEmpty())
-        moves = "Within reference range.";
+        moves = "No suggested moves in active bands.";
     } else
       moves = "Play audio and load a target to see suggested changes.";
     g.drawText("Extra range", 400, 495, 100, 30, Justification::centredLeft);
