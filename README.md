@@ -1,27 +1,32 @@
-# BA Mix Scope • Intel Mac evaluation build
+# BA Mix Scope 0.4.0 for Intel Macs
 
-[Download from GitHub Actions](https://github.com/52chick52/BA-Mix-Scope/actions/workflows/build.yml). Sign in, open a successful 0.3 build and download **BA-Mix-Scope-Intel** under Artifacts. Unzip, quit Logic and open **BA Mix Scope.pkg**. The installer is unsigned and the AU is ad hoc signed. macOS may block installation. Only if you trust this build, use System Settings → Privacy & Security → Open Anyway. No need to disable Gatekeeper.
+A meter for comparing your buses with the instruments in recorded music. It never applies EQ, changes gain or moves a fader.
 
-Open a copy of a Logic project. Look under Audio FX → Audio Units → Bad Actress → BA Mix Scope. If missing, check Logic Pro → Settings → Plug-in Manager and rescan the component. The installer places the component in /Library/Audio/Plug-Ins/Components and the optional reference utility in /Applications/BA Mix Scope.
+## Start with one song
 
-## Compare songs
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50286439211) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
+3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
+4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
+5. On your drum group, insert BA Mix Scope **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Play a comparable passage. Amber shows your drums. A positive number below a frequency means your bus has more energy there relative to its own tonal balance. Make small moves in your own EQ and watch the amber line respond.
+6. Repeat for **Bass**, **Guitars / other** and **Vocals**. You only load the song once. Demucs groups guitars, keys and other accompaniment together. Separation is an estimate, especially with dense or heavily mastered records.
 
-1. Before mixing, open **Applications → BA Mix Scope → Prepare References.command**. A Terminal window opens. Leave it open. The first run needs internet and disk space for Python, PyTorch, Demucs and its model. Analysis runs locally on CPU and can take longer than playback. No song uploads. Use files you have permission to analyse.
-2. Select one or more local WAV, AIFF, FLAC or MP3 files together. Choose a new JSON filename. Wait for Finder to reveal the finished library. Protected streaming tracks are unsupported. The utility stores measurements only. Demucs estimates drums, bass, vocals and everything else together. Keyboards and guitars can share the Other stem.
-3. Insert BA Mix Scope after the EQ you want to assess. Choose the matching role, then **Import targets** and select your JSON. Use the same file on each bus. Each song has equal weight. The centre line is the median per band. Green covers the middle 50% plus the Extra range allowance on each side. Amber is the live signal, normalised for tonal comparison. Allow a few seconds for changes to settle.
-4. Try the suggested bell frequency, gain and Q in your own EQ by ear. These are approximate starting points based on 14 bands. Nearby suggestions can overlap. The plugin never moves a control for you.
-5. To add a tonal target from playback, reset the average, play a representative passage and choose **Capture reference**. **Save library** exports all roles for another project. Captures add spectral shapes only. Use separated songs for fader guidance. Loading a saved library replaces the previous library.
+## Blends and EQ guidance
 
-## Measure real fader changes
+Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the tonal difference in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. The line responds faster than the advice, which uses roughly eight seconds of smoothing and refreshes about every three seconds of analysed audio. **Reset avg** starts over for a different passage.
 
-A standard Logic insert is upstream of the fader. To include fader moves, create one dedicated aux per instrument group.
+**Save library** stores all five sets of targets as JSON. **Load library** opens these measurements without reprocessing songs. Old 0.3.1 saved libraries may lack the full mix level. Reimport the original songs for level comparisons. **Capture reference** adds a tonal curve for the selected role only. **Clear role** clears that role across linked instances.
 
-- On the instrument group, make a post-fader send at 0 dB to an unused bus. Set the receiving aux to **No Output** to avoid doubling the mix. Leave its input clean.
-- Insert BA Mix Scope on that aux, choose its role and enable **Link post-fader return**. Repeat for at least two roles. Use one linked return per role. Keep the original group outputs unchanged.
-- On Stereo Out, insert another instance, choose Master and import the prepared library. Play the groups together. Adjust the original group faders. The linked meters remain active with their windows closed.
+## Read the mix-bus panel
 
-The master compares recent RMS levels against median stem levels, removes the common gain difference and limits each suggestion to ±6 dB. Compare similar musical sections. Silence, arrangements, pan and separation leakage can skew the recommendations. Linking requires the same hosting process. Avoid multiple active projects. If Logic suspends an aux with No Output, route it to an unused hardware output with nothing connected. If links are missing, check routing and hosting before relying on any suggestions.
+Each row shows the instrument's RMS level relative to Stereo Out, the same ratio in the references, and how far above or below that target you are. For example, a bus at −8 dB against a −10 dB reference reads 2 dB high. Treat this as a guide. Master processing, arrangement, pan, sends and the part of the song you play all affect the comparison. Stereo Out alone cannot identify the separate buses in your live session.
 
-## Verification and limits
+- **Pre-fader** is the normal insert reading. It tracks EQ before the meter. Moving the group fader changes Stereo Out but does not directly change this insert's input.
+- **Post-fader** is for measuring actual fader moves. Create a post-fader send at 0 dB on the group to an unused bus. Put the meter on its receiving aux, select the matching role and tick **On post-fader aux**. Set that aux to **No Output** to avoid doubling the mix. Leave the original output unchanged. Confirm the aux receives audio. Ticking the box alone cannot change Logic's routing. This return takes priority over a regular insert of the same role.
+- **No link** means the role isn't connected. **Multiple** means more than one instance is reporting the same role at the same priority. Use one per group.
 
-Target is Intel x86_64 AUv2. The workflow builds JUCE 8.0.6 on macOS, verifies architecture and signature, installs the package, runs auval and compares 500 stereo blocks at 48 kHz with the editor closed. See the specific run for results. Logic Pro 11.2, sustained CPU usage and the complete Mac importer experience still require hands-on testing. No subscription or Python runtime is needed to mix with saved targets. JUCE and the optional tools have their own licences.
+Use one active project and mix-bus instance at a time. Sharing is process-wide. Separate host processes cannot exchange meters. Use Save library and Load library to transfer targets manually if needed. If Logic blocks the helper, open **Applications → BA Mix Scope → Prepare References.command**, choose songs, save JSON and choose **Load library** in the plugin.
+
+## Verification
+
+The Intel macOS workflow compiles the AU, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It also tests local separation on generated audio including MP3 folder import. See the linked run for results. The workflow does not run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
