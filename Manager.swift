@@ -136,9 +136,89 @@ func selfTest() throws {
     @Published var busy = false
     @Published var search = ""
     @Published var title = ""
+    @Published var captureName = ""
+    @Published var playlist = true
+    @Published var recording = false
+    @Published var indicator = ""
+    private var capture: SystemCapture?
+    private var clock: Timer?
+    private var captureDir: URL?
+    private var stopInFlight = false
+    private var started = Date()
     var progress: Timer?
+    private func eraseCapture() {
+        guard let dir = captureDir else {return}
+        do {
+            if FileManager.default.fileExists(atPath:dir.path) {try FileManager.default.removeItem(at:dir)}
+            UserDefaults.standard.removeObject(forKey:"pendingCapture")
+        } catch {message = "Could not delete temporary audio. Quit and reopen the manager to retry."}
+        captureDir = nil
+    }
+    func startCapture() {
+        guard !busy else {return}
+        let token = UUID()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("BA-Capture-"+token.uuidString)
+        let title = captureName.trimmingCharacters(in:.whitespacesAndNewlines)
+        let recorder = SystemCapture(SegmentWriter(dir,title.isEmpty ? "Capture "+Date().formatted(date:.numeric,time:.shortened) : title,playlist))
+        busy = true
+        message = "Requesting system audio access. Allow BA Reference Manager in macOS Privacy & Security."
+        Task {
+            do {
+                try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+                captureDir = dir
+                UserDefaults.standard.set(token.uuidString,forKey:"pendingCapture")
+                try await recorder.start()
+                capture = recorder
+                recording = true
+                indicator = "Waiting for playback"
+                started = Date()
+                message = "Recording system audio. Silence for 30 seconds after a song ends the session."
+                clock = Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ [weak self] _ in
+                    Task { @MainActor in self?.tick() }
+                }
+            } catch {
+                _ = await recorder.stop()
+                message = "Capture unavailable. Check Screen & System Audio Recording in Privacy & Security and reopen the app. "+error.localizedDescription
+                eraseCapture()
+                busy = false
+            }
+        }
+    }
+    func tick(){
+        guard let recorder = capture, !stopInFlight else {return}
+        let (text,done,problem) = recorder.status()
+        indicator = text
+        if done || Date().timeIntervalSince(started)>7200 {stopCapture(discard:false,problem:problem)}
+    }
+    func stopCapture(discard:Bool,problem:String? = nil){
+        guard let recorder = capture, let dir = captureDir, !stopInFlight else {return}
+        stopInFlight = true
+        clock?.invalidate()
+        indicator = "Stopping…"
+        Task {
+            let files = await recorder.stop()
+            stopInFlight = false
+            recording = false
+            capture = nil
+            if discard || files.isEmpty {
+                message = discard ? "Capture discarded." : (problem ?? "No usable audio. Play at least five seconds of unprotected audio and check the meter.")
+                eraseCapture()
+                busy = false
+                return
+            }
+            runAnalysis(files,dir,nil)
+        }
+    }
+    func quitCleanup(){
+        clock?.invalidate()
+        eraseCapture()
+    }
     init() {
         do {
+            if let saved = UserDefaults.standard.string(forKey:"pendingCapture"),let id = UUID(uuidString:saved) {
+                captureDir = FileManager.default.temporaryDirectory.appendingPathComponent("BA-Capture-"+id.uuidString)
+                eraseCapture()
+            }
             try store.setup()
             if FileManager.default.fileExists(atPath:store.links.path) {
                 picks = try JSONDecoder().decode([Pick].self,from:Data(contentsOf:store.links))
@@ -214,9 +294,12 @@ func selfTest() throws {
         panel.message = pick.map{"Select the matching audio for "+$0.title} ?? "Select audio or folders to analyse on this Mac."
         guard panel.runModal() == .OK else {return}
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        runAnalysis(panel.urls,dir,pick)
+    }
+    func runAnalysis(_ files:[URL],_ dir:URL,_ pick:Pick?) {
         do {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            try JSONEncoder().encode(panel.urls.map{$0.path}).write(to:dir.appendingPathComponent("files.json"))
+            try JSONEncoder().encode(files.map{$0.path}).write(to:dir.appendingPathComponent("files.json"))
             let task = Process()
             task.executableURL = URL(fileURLWithPath:"/usr/bin/nice")
             task.arguments = ["-n","10","/Applications/BA Mix Scope/Prepare References.command","--batch",dir.path]
@@ -231,11 +314,13 @@ func selfTest() throws {
                     DispatchQueue.main.async { self?.message = info }
                 }
             }
-        } catch { message = error.localizedDescription }
+        } catch { message = error.localizedDescription;busy = false;eraseCapture() }
     }
     func finish(_ dir:URL,_ pick:Pick?) {
         progress?.invalidate(); busy = false
-        defer { try? FileManager.default.removeItem(at:dir) }
+        defer {
+            if dir == captureDir {eraseCapture()} else {try? FileManager.default.removeItem(at:dir)}
+        }
         do {
             let lib = try store.read(dir.appendingPathComponent("ready.json"))
             let output = try store.publish(lib,alias:pick?.title)
@@ -246,6 +331,30 @@ func selfTest() throws {
     }
 }
 
+struct CapturePanel: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            if model.recording {
+                HStack {
+                    Circle().fill(Color.red).frame(width:12,height:12)
+                    Text("RECORDING").bold()
+                    Text(model.indicator).monospacedDigit()
+                    Spacer()
+                    Button("Discard"){model.stopCapture(discard:true)}
+                    Button("Stop & Analyse"){model.stopCapture(discard:false)}.buttonStyle(.borderedProminent)
+                }
+            } else {
+                HStack {
+                    TextField("Song or playlist name",text:$model.captureName)
+                    Toggle("Split playlist at 2 s gaps",isOn:$model.playlist)
+                    Button("Capture System Audio"){model.startCapture()}.buttonStyle(.borderedProminent)
+                }.disabled(model.busy)
+            }
+            Text("All system sound, including notifications. No microphone or video. Only record permitted audio. Temporary recordings are deleted after analysis.").font(.caption).foregroundColor(.secondary)
+        }.padding(12).background(Color.secondary.opacity(0.1)).cornerRadius(10)
+    }
+}
 struct Content: View {
     @ObservedObject var model: Model
     var body: some View {
@@ -264,7 +373,7 @@ struct Content: View {
                 Button("Show library"){NSWorkspace.shared.open(model.store.refs)}
                 Button("Refresh"){model.refresh()}
             }
-            Text("YouTube Music supplies links and titles only. Attach matching audio you can use for analysis.").foregroundColor(.secondary)
+            CapturePanel(model:model)
             TextField("Search titles and blends",text:$model.search).textFieldStyle(.roundedBorder)
             List {
                 Section(header:Text("Ready in Mix Scope   ·   \(model.files.count)")){
@@ -301,7 +410,20 @@ struct Content: View {
 @main struct Manager: App {
     @StateObject private var model = Model()
     init(){
-        if CommandLine.arguments.contains("--test") {try! selfTest();exit(0)}
+        if CommandLine.arguments.contains("--test") {
+            try! selfTest()
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try! captureTest(dir)
+            try! FileManager.default.removeItem(at:dir)
+            exit(0)
+        }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--fixture" {
+            try! captureTest(URL(fileURLWithPath:CommandLine.arguments[2]))
+            exit(0)
+        }
     }
-    var body: some Scene {WindowGroup {Content(model:model)}}
+    var body: some Scene {WindowGroup {Content(model:model)
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.quitCleanup()}
+        .onDisappear {if model.recording {model.stopCapture(discard:true)}}
+    }}
 }

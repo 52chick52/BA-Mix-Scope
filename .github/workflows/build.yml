@@ -19,7 +19,7 @@ jobs:
           app="staging/Applications/BA Reference Manager.app"
           mkdir -p "$app/Contents/MacOS"
           cp Manager.plist "$app/Contents/Info.plist"
-          swiftc -parse-as-library -target x86_64-apple-macosx12.0 -O Manager.swift -o "$app/Contents/MacOS/Manager"
+          swiftc -parse-as-library -target x86_64-apple-macosx13.0 -O Manager.swift Capture.swift -o "$app/Contents/MacOS/Manager"
           codesign --force --sign - "$app"
           "$app/Contents/MacOS/Manager" --test
       - name: Configure
@@ -52,7 +52,7 @@ jobs:
               bundle["BundleIsRelocatable"] = False
           path.write_bytes(plistlib.dumps(bundles))
           PYTHON
-          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.6.1 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.7.0 --install-location / "BA Mix Scope.pkg"
       - name: Install and validate Intel AU
         run: |
           sudo installer -pkg "BA Mix Scope.pkg" -target /
@@ -74,3 +74,18 @@ jobs:
         run: |
           export PYTHONPATH="/Applications/BA Mix Scope"
           "/Applications/BA Mix Scope/Prepare References.command" --separate
+
+      - name: Analyse generated captured tracks with the installed helper
+        run: |
+          job="$(mktemp -d)"
+          "/Applications/BA Reference Manager.app/Contents/MacOS/Manager" --fixture "$job"
+          "/Applications/BA Mix Scope/Prepare References.command" --batch "$job"
+          python3 - "$job" <<'PYTHON'
+          import sys,json
+          from pathlib import Path
+          data=json.loads((Path(sys.argv[1])/"ready.json").read_text())
+          assert len(data["songs"])==2 and len(data["titles"])==2
+          for song in data["songs"].values():
+              assert all(len(song[x]["eq"])==14 for x in ("drums","bass","vocals","other","master"))
+          print("Two generated captures produced ten reference curves")
+          PYTHON
