@@ -1,10 +1,10 @@
-# BA Mix Scope 0.8.0 for Intel Macs
+# BA Mix Scope 0.9.0 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50303064813) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [successful build's BA-Mix-Scope-Intel artifact](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50441886718) and open **BA Mix Scope.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and model. Separation can take several minutes per song. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
@@ -15,13 +15,13 @@ A meter for comparing your buses with the instruments in recorded music. At 0 dB
 
 1. Open **Applications → BA Reference Manager** on macOS 13 or later. Leave Logic closed if you like. Use only playback you have permission to record. Protected services may provide silence. This feature does not download songs or bypass restrictions.
 2. **All system audio** can be included. Silence other apps, calls and notifications before recording. The manager requests only an audio output from ScreenCaptureKit. It does not record microphone input or save screen images.
-3. Enter a song or playlist name. For a single song, untick **Split playlist at 2 s gaps**. For a playlist, leave it ticked, switch off crossfade and autoplay beyond the playlist, and use gaps of at least two seconds if possible.
+3. Enter a song or playlist name. For a single song, untick **Auto blend**. For a playlist, tick it and choose **Safari** or **Chrome**. Keep YouTube Music open in that browser’s selected tab in its front window. Turn off autoplay beyond the playlist and crossfade. Allow macOS Automation access if prompted. The manager checks the active tab URL locally for changes of YouTube video ID. **YouTube linked** means a track ID is available. A change can split songs even without silence. **Gaps only** uses two seconds of quiet instead.
 4. Click **Capture System Audio**. On Sequoia, grant BA Reference Manager access in **System Settings → Privacy & Security → Screen & System Audio Recording** if prompted. Reopen the app if macOS requests it, then start capture again.
 5. Once **RECORDING** appears, play your audio and check the level. If it stays quiet, check playback and permission. Some sources cannot be captured. Use **Discard** to cancel. Keep the manager window open and the Mac awake. Minimise it if needed.
 6. Click **Stop & Analyse** or let playback end. With continuous audio packets, 30 seconds of silence after a usable track ends the session. Initial silence or missing packets time out after about a minute. The helper separates tracks in the background after recording stops. Keep the manager running until analysis finishes. First use needs internet access for the separation engine.
-7. Open **My references** in Mix Scope. Playlist segments are numbered. To combine them, select the desired measured tracks in the manager, enter a name and click **Save blend**.
+7. Open **My references** in Mix Scope. Look for **Blend -** followed by your capture name. Individual segments are saved too. If you captured an ad or another sound, select the good tracks and click **Save blend** to make a cleaner set.
 
-Silence detection is approximate. Audio below −55 dBFS counts as quiet. Long musical pauses can split a song and gapless tracks can merge. Each segment needs five seconds of audible material. Continuous music is capped at ten minutes per segment. In single-song mode this ends the recording. Playlist mode starts another segment, with a two-hour session limit. Allow about 1 GB of temporary storage per hour.
+Silence detection is approximate. Audio below −55 dBFS counts as quiet. In Gaps only mode, long musical pauses can split a song and gapless tracks can merge. Each segment needs five seconds of audible material. Continuous music is capped at ten minutes per segment. In single-song mode this ends the recording. Playlist mode starts another segment, with a two-hour session limit. Allow about 1 GB of temporary storage per hour.
 
 Temporary recordings are local stereo 48 kHz WAVs. The manager removes them after analysis, failure or discard. Closing the recording window discards the session. After an unexpected quit, reopen the app to allow cleanup of the previous temporary folder. The reference library and measurement cache retain analysis data.
 
@@ -38,13 +38,13 @@ Open **BA Reference Manager** in Applications. You can also launch it from **My 
 
 ## Flat target
 
-With a target selected, tick **Flat target**. The reference median at each frequency becomes zero. The shaded band shows the middle half of the references plus your Extra range allowance. With just one song the width comes from Extra range. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
+With a target selected, tick **Flat target**. The reference median at each frequency becomes zero. The shading includes variation within new recordings and the Extra range allowance. Older profiles only have whole-song targets. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
 
 ## Blends and EQ guidance
 
-Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. The shaded area covers the middle 50% plus the Extra range setting on each side. The 14 numbers on an instrument instance show the completed 20-second average minus the reference median, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
+Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. Within a song louder passages carry more weight. The shading includes the 10th to 90th percentile of level-matched tonal shapes across overlapping eight-second passages, excluding near silence. Across songs it uses the lower quartile of low edges and upper quartile of high edges plus Extra range. A quieter verse widens the range if its tonal balance differs. A simple volume change leaves the shape alone. The 14 numbers on an instrument instance show the completed 20-second average minus the reference median, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
 
-The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. It limits each move to ±4 dB. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, transients, compression, stereo width, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
+The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. It limits each move to ±4 dB. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
 
 ## Get a reliable drum reading
 
@@ -82,3 +82,21 @@ Use one active project and mix-bus instance at a time. Sharing is process-wide. 
 ## Verification
 
 The Intel macOS workflow compiles the AU, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the linked run for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
+
+## Reading the new comparisons
+
+Reanalyse older references to add these comparisons. After Measure finishes, **Stereo width** shows the percentage of energy in the stereo difference signal. Mono reads zero. Check a wide mix in mono before adding width. **Peak / RMS** averages how far peaks rise above the average level in short windows, weighted by energy. Higher readings can reflect stronger drum hits, sparser playing or less limiting. They cannot reveal a compressor setting. Compare similar parts of songs and audition small changes.
+
+The automated EQ test applies known bell boosts and cuts to generated tones and checks whether the suggestions bring them closer to the original. The separation test checks that the expected outputs are produced. Neither establishes the accuracy of individual instrument levels in commercial music. Guitar targets include other accompaniment. Treat small differences as listening prompts.
+
+### Repeatable separation check
+
+Run `python check_separation.py` in the reference helper's Python environment with HTDemucs installed. It mixes three known synthetic parts, runs the actual separator and compares the estimated RMS levels with the original parts. Positive errors mean overestimation.
+
+| 12-second fixture | Drums error | Bass error | Other error |
+| --- | ---: | ---: | ---: |
+| Clean chord | +0.001 dB | −0.001 dB | −2.35 dB |
+| Distorted chord | −0.065 dB | +0.023 dB | −1.24 dB |
+| Chord plus sustained 110 Hz tone | +0.19 dB | +1.60 dB | −20.56 dB |
+
+These are CPU results from three closely related synthetic examples. The last test deliberately assigns a bass-like sound to the accompaniment. The model cannot know how a producer routed that sound. The table describes absolute stem levels before relative centring. It does not predict typical errors on records, test vocal accuracy or establish that the separated spectra are correct. Use an odd fader suggestion as a cue to listen to both instruments together.
