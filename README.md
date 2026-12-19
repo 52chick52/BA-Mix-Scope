@@ -1,18 +1,18 @@
-# BA Mix Scope 2.2.0 for Intel Macs
+# BA Mix Scope 2.3.0 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ![Mix bus after a 20 second test signal](docs/mix-bus.png)
 
-**Updating from 2.0 or 2.1?** Quit Logic and install the package. Open your project as usual. Version 2.2.0 updates **BA Mix Scope 2** and **BA Reference Manager 2** in place. The original **BA Mix Scope** stays separate for older projects. Only instances of the same plugin generation can link.
+**Updating from 2.0, 2.1 or 2.2?** Quit Logic and install the package. Open your project as usual. Version 2.3.0 updates **BA Mix Scope 2** and **BA Reference Manager 2** in place. The original **BA Mix Scope** stays separate for older projects. Only instances of the same plugin generation can link.
 
-**Your existing references still work.** Open a song or blend in **My references**. Version 2.2 keeps the instrument corrections, average and range calculation from 2.1. Your stored measurements stay intact. The AU no longer shows agreement or calibration messages. See [how targets are calculated](docs/calibration.md) for details.
+**Your existing references still work.** Open a song or blend in **My references**. The 2.2 EQ measurement, suggestions and shaded range are unchanged. For a hard rock starting point choose **Balance → Dense rock** on the Mix bus. It works immediately and leaves your EQ reference in place. See [how the level preset was made](docs/rock.md). See [how targets are calculated](docs/calibration.md) for details.
 
 **The shaded range guides every EQ decision.** Once you measure 20 seconds, green **IN** means your band is inside the shading or exactly on its edge. Amber **CUT** means above the shading. Amber **BOOST** means below it. Adjust **Extra range** to widen or narrow the shading and see the advice update.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [BA-Mix-Scope-2-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50497520690/artifacts/17313582315) and open **BA Mix Scope 2.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [BA-Mix-Scope-2.3-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50513892913/artifacts/17320615841) and open **BA Mix Scope 2.3.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope 2** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the song or blend name to appear above the graph. The first run downloads the local separation engine and four specialist models (about 321 MiB for the weights, plus the runtime). This takes four passes. Allow extra time on Intel Macs. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
@@ -29,7 +29,7 @@ A meter for comparing your buses with the instruments in recorded music. At 0 dB
 
 ![Drum target with a hovered frequency](docs/drums.png)
 
-The screenshots show generated test data in a local JUCE host. Hover over the graph or a band to see the frequency, both range limits and your measured difference. Instrument buses show the numbers under **Band levels**. On the Mix bus, look directly beneath the graph. The green line is the average of the usable references for your selected role. Each of the 14 band readings shows your held measurement minus that centre in dB. The status uses the shaded range, including both edges. With a blend loaded, each band is compared once with the combined range.
+The screenshots show generated test signals in a local JUCE host. The Mix bus screenshot uses the measured Dense rock preset for its level targets. Hover over the graph or a band to see the frequency, both range limits and your measured difference. Instrument buses show the numbers under **Band levels**. On the Mix bus, look directly beneath the graph. The green line is the average of the usable references for your selected role. Each of the 14 band readings shows your held measurement minus that centre in dB. The status uses the shaded range, including both edges. With a blend loaded, each band is compared once with the combined range.
 
 | Band label | What it means | What to try |
 | --- | --- | --- |
@@ -99,9 +99,19 @@ Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Othe
 
 ## Read the mix-bus panel
 
-Play at least two linked instrument groups together with a separated reference loaded. The mix-bus table compares each active group's RMS level to the mean level in dB of the active groups. Each song uses the same group selection before blending. This removes differences in overall volume between songs. Changing Stereo Out gain does not enter this calculation. If a group drops out, the comparison set can change. Compare similar sections with the same instruments playing.
+For a quick vocal check, choose **Dense rock** beside **Balance**. Loop a full chorus with all four groups playing. Press **Measure** on the Mix bus at the start of the chorus to clear the previous section. Listen for about 20 seconds. The EQ reading holds when complete. Balance keeps following the latest 20 seconds, even if the EQ result is held.
 
-For example, suppose the drums are 6 dB louder than the bass in your track and 2 dB louder in the reference. The rows show drums 2 dB high and bass 2 dB low. You could trim drums down 2 dB and raise bass 2 dB. Recheck after a few seconds. Treat these as guides, especially for very quiet stems.
+| Balance target | When to choose it |
+| --- | --- |
+| **Dense rock** | Use a built-in starting point from the [busy sections of independent hard rock tracks](docs/rock.md). You can use this without loading a song. |
+| **Dense refs** | Use the busy parts of your own songs. Reimport the original files or recapture the playback with version 2.3. The library stores measurements only, so older presets lack this data. The song count shows how many references had usable overlapping parts. |
+| **My refs** | This is the default for existing projects. Use active parts of your own recordings, measured separately for each group. If a blend includes older measurements the table shows RMS and uses the stored whole-song levels. Those can include long gaps. |
+
+Both dense modes compare recent 200 ms intervals when the linked groups are playing together. **s together** counts usable audio within the latest 20 seconds. Link at least two instrument groups. Allow at least two seconds of playing together before expecting numbers. If a linked part goes silent, the dense comparison pauses. A blank row during a vocal break means wait for the next phrase. For best results use all four groups and start the loop at a section where everyone plays. The meters compare recent windows across instances and are not sample-synchronised.
+
+**Yours** and **Target** are relative to the average of the playing groups in dB. The reference uses the median of the comparable songs after accounting for each song’s overall level. Stereo Out gain has no vote. Green **In range** includes the middle half of the reference values and at least 1 dB either side of the centre. Amber **Above** or **Below** indicates a difference outside that range. The number gives the distance to the centre. Use small changes and listen again. A voice can sound very prominent because of its tone or the space left by other instruments.
+
+For example, a 4 dB cut to Vocals lowers its relative reading by 3 dB when four groups are playing. The average drops by 1 dB too. The other three readings each rise by 1 dB even though their audio stays unchanged.
 
 ### Use the built-in faders
 
@@ -109,7 +119,7 @@ Insert one scope last on each group and select its role. Leave **On post-fader a
 
 Use **Bus trim** on the Mix bus instance. This applies real gain at the matching instrument insert, from −12 to +6 dB with a 25 ms ramp. It works with the instrument window closed. Double-click to return to 0 dB. Watch headroom on positive trims. Changing roles or switching to a post-fader monitor resets the trim. Use one Mix bus and one normal insert per role. Duplicate mix controllers or duplicate instrument inserts disable remote adjustment. Logic's own channel faders and automation remain untouched.
 
-- **Pre-fader** is the normal insert reading. It tracks EQ before the meter. Moving the group fader changes Stereo Out but does not directly change this insert's input.
+- **Pre-fader** is the normal insert reading. It includes the current **Bus trim** and the processing before the meter. It cannot see a later compressor, the Logic fader or downstream automation. Moving the group fader changes Stereo Out but does not directly change this insert's input.
 - **Post-fader** is for measuring actual fader moves. Create a post-fader send at 0 dB on the group to an unused bus. Put the meter on its receiving aux, select the matching role and tick **On post-fader aux**. Set that aux to **No Output** to avoid doubling the mix. Leave the original output unchanged. Confirm the aux receives audio. Ticking the box alone cannot change Logic's routing. This return takes priority over a regular insert of the same role.
 - **No link** means the role isn't connected. **Multiple** means more than one instance is reporting the same role at the same priority. Use one per group.
 
@@ -117,9 +127,9 @@ Use one active project and mix-bus instance at a time. Sharing is process-wide. 
 
 ## Verification
 
-The SHA-256 checksum of the unpacked 2.2.0 installer from this build is `c80f9741e2e88ba92ba80a433f62e02414f12450cff24aa9cbe7681a3277ba76`.
+The SHA-256 checksum of the unpacked 2.3.0 installer from this build is `c6c3d41144e2efd61c007a03b98c292dc51f90c5539ea525a87d5a0c1604bf7a`.
 
-The Intel macOS workflow compiles the AU, checks a mixed-generation Manager blend and a saved 2.0 processor state, verifies the installer manifest and AU identity, checks the 160 Hz blend example, architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50497520690) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
+The Intel macOS workflow tests vocal gaps, Bus trim, duplicate links and post-fader routing at 48 kHz. It checks the live K-weighting against offline measurements at 44.1, 48 and 96 kHz. It compiles the AU, checks a mixed-generation Manager blend and a saved 2.0 processor state, verifies the installer manifest and AU identity, checks the 160 Hz blend example, architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50513892913) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
 
 ## Read width and dynamics
 
@@ -128,6 +138,8 @@ Only references missing the width or peak data need reanalysis for these two com
 The automated EQ test applies known bell boosts and cuts to generated tones and checks whether the suggestions bring them closer to the original. The separation test checks that the expected outputs are produced. Neither establishes the accuracy of individual instrument levels in commercial music. Guitar targets include other accompaniment. Treat small differences as listening prompts.
 
 ### Repeatable tests
+
+[Balance tests and limitations](docs/balance.md) show the vocal gap before and after the update and the ten-clip trim comparison.
 
 - [Reference and EQ tests](docs/calibration.md) include frequency measurements, an EQ comparison between 2.1 and 2.2, and limitations. The [2.0 separation check](docs/accuracy.md) describes the earlier ten-song study.
 - The editor test under `tests` generates the example screenshots. It runs the actual processor with simulated stereo playback at 44.1, 48 and 96 kHz. It exercises the Measure controls, EQ limits, band status, queue, silence, recall, invalid imports, weak sources and duplicate trims. To build it separately with JUCE 8.0.6, configure the `tests` folder in CMake with `JUCE_ROOT` pointing to the JUCE source directory. Build and run the ScopeTest target. This is optional developer tooling.

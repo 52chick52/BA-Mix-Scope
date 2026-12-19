@@ -8,3 +8,10 @@ target_compile_definitions(ScopeTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 
 target_link_libraries(ScopeTest PRIVATE juce::juce_audio_utils juce::juce_dsp)
 enable_testing()
 add_test(NAME ScopeTest COMMAND ScopeTest)
+
+# Optional independent meter comparison on the MUSDB18 sample archive.
+juce_add_console_app(MusicBalance PRODUCT_NAME MusicBalance)
+set_target_properties(MusicBalance PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(MusicBalance PRIVATE MusicBalance.cpp)
+target_compile_definitions(MusicBalance PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0)
+target_link_libraries(MusicBalance PRIVATE juce::juce_audio_utils juce::juce_dsp)

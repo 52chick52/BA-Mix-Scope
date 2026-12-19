@@ -13,9 +13,6 @@ import tempfile
 import time
 
 import numpy as np
-import soundfile as sf
-import torch
-from demucs.pretrained import get_model
 from References import analyse, measure
 
 # Rank test clips by the level of the quietest stem relative to each mix.
@@ -44,6 +41,9 @@ def decode(path, stream):
 
 
 def evaluate(archive, tmp):
+    import soundfile as sf
+    from demucs.pretrained import get_model
+
     models = {name: get_model(name).cpu().eval() for name in ['htdemucs', 'htdemucs_ft']}
     for title in TRACKS:
         stems = tmp / 'track.mp4'
@@ -66,6 +66,7 @@ def evaluate(archive, tmp):
 
 
 if __name__ == "__main__":
+    import torch
     torch.set_num_threads(1)
     with ZipFile(sys.argv[1]) as archive, tempfile.TemporaryDirectory() as tmp:
         evaluate(archive, Path(tmp))
