@@ -9,6 +9,8 @@ struct BandData: Codable, Equatable {
     var upper: [Double]? = nil
     var width: Double? = nil
     var crest: Double? = nil
+    var engine: String? = nil
+    var weak: Bool? = nil
 }
 typealias Song = [String: BandData]
 struct Library: Codable {
@@ -109,6 +111,8 @@ struct SavedProfile: Codable {
                     data.upper = row.upper
                     data.width = row.width
                     data.crest = row.crest
+                    data.engine = row.engine
+                    data.weak = row.weak
                 }
                 song[roles[k]] = data
             }
@@ -179,16 +183,25 @@ func selfTest() throws {
     precondition(youtubeTrack("https://music.youtube.com/watch?v=abcdefghijk&list=123") == "abcdefghijk")
     precondition(youtubeTrack("https://www.youtube.com/watch?list=test&v=abcdefghijk") == "abcdefghijk")
     precondition(youtubeTrack("https://other.example/watch?v=abcdefghijk") == nil)
-    let profile = SavedProfile(refs:Array(repeating:[Array(repeating:0.0,count:14)],count:5), levels:Array(repeating:[-10.0],count:4),masters:[-10.0])
+    var profile = SavedProfile(refs:Array(repeating:[Array(repeating:0.0,count:14)],count:5), levels:Array(repeating:[-10.0],count:4),masters:[-10.0])
     let converted = try profile.convert()
     precondition(converted.songs["0"] == song)
+    // Keep the offline engine and low-level warning intact through AU saves and blends.
+    song["drums"]?.engine = "htdemucs_ft"
+    song["drums"]?.weak = true
+    profile.details = [[song["drums"]!],[],[],[],[]]
+    let upgraded = try profile.convert()
+    precondition(upgraded.songs["0"] == song)
     let a = song
     song["master"] = BandData(eq:Array(repeating:1,count:14),db:-15)
     let files = try store.publish(Library(songs:["0":a,"1":song],titles:["0":"A","1":"A"]))
     let blend = try store.combine(files+files,"Rock")
     let result = try store.read(blend)
     precondition(result.songs.count == 2 && files[0] != files[1])
-    print("Manager passed link parsing, library publication, duplicate and blend checks")
+    precondition(result.songs.values.allSatisfy {
+        $0["drums"]?.engine == "htdemucs_ft" && $0["drums"]?.weak == true
+    })
+    print("Manager passed engine metadata, link parsing, library publication, duplicate and blend checks")
 }
 
 @MainActor final class Model: ObservableObject {
@@ -242,7 +255,7 @@ func selfTest() throws {
         let recorder = SystemCapture(SegmentWriter(dir,base,playlist))
         watch.configure(playlist ? browser : "Gaps only")
         busy = true
-        message = "Requesting system audio access. Allow BA Reference Manager in macOS Privacy & Security."
+        message = "Requesting system audio access. Allow BA Reference Manager 2 in macOS Privacy & Security."
         Task {
             do {
                 try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -400,13 +413,13 @@ func selfTest() throws {
             try JSONEncoder().encode(files.map{$0.path}).write(to:dir.appendingPathComponent("files.json"))
             let task = Process()
             task.executableURL = URL(fileURLWithPath:"/usr/bin/nice")
-            task.arguments = ["-n","10","/Applications/BA Mix Scope/Prepare References.command","--batch",dir.path]
+            task.arguments = ["-n","10","/Applications/BA Mix Scope 2/Prepare References.command","--batch",dir.path]
             task.terminationHandler = { [weak self] _ in
                 DispatchQueue.main.async { self?.finish(dir,pick) }
             }
             try task.run()
             busy = true
-            message = "Starting separation. First use downloads the model. Keep this window open."
+            message = "Preparing instrument estimates. First use downloads the models. Keep this window open."
             progress = Timer.scheduledTimer(withTimeInterval:1,repeats:true){ [weak self] _ in
                 if let info = try? String(contentsOf:dir.appendingPathComponent("progress"),encoding:.utf8) {
                     DispatchQueue.main.async { self?.message = info }
@@ -438,10 +451,37 @@ func selfTest() throws {
     }
 }
 
+struct HelpTip: View {
+    let text: String
+    @State private var open = false
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Button { open.toggle() } label: {
+            Image(systemName:"questionmark.circle").foregroundColor(.secondary)
+                .frame(width:18,height:18).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .help(text)
+            .accessibilityLabel("Help")
+            .accessibilityHint(Text(text))
+            .popover(isPresented:$open) {
+                Text(text).frame(width:260,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding()
+            }
+    }
+}
+
 struct CapturePanel: View {
     @ObservedObject var model: Model
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
+            HStack(spacing:5) {
+                Label("System audio",systemImage:"waveform").font(.headline)
+                HelpTip("Start capture, then play a song or playlist. Stop and analyse when finished, or wait for 30 seconds of silence. All audible apps are included.")
+                Spacer()
+                if !model.recording {
+                    Toggle("Auto blend",isOn:$model.playlist).disabled(model.busy)
+                    HelpTip("Save individual songs and one blend. Choose your browser to detect YouTube track changes, or use Gaps only to split at two seconds of silence.")
+                }
+            }
             if model.recording {
                 HStack {
                     Circle().fill(Color.red).frame(width:12,height:12)
@@ -454,7 +494,6 @@ struct CapturePanel: View {
             } else {
                 HStack {
                     TextField("Song or playlist name",text:$model.captureName)
-                    Toggle("Auto blend",isOn:$model.playlist)
                     if model.playlist {
                         Picker("Track changes",selection:$model.browser){
                             ForEach(["Safari","Chrome","Gaps only"],id:\.self){Text($0)}
@@ -467,29 +506,37 @@ struct CapturePanel: View {
                 Text("Keep YouTube in the selected browser’s active tab. Automation checks the tab URL for track changes.").font(.caption)
             }
             Text("All system sound, including notifications. No microphone or video. Only record permitted audio. Temporary recordings are deleted after analysis.").font(.caption).foregroundColor(.secondary)
-        }.padding(12).background(Color.secondary.opacity(0.1)).cornerRadius(10)
+        }.padding(14).background(Color.teal.opacity(0.08)).cornerRadius(12)
     }
 }
 struct Content: View {
     @ObservedObject var model: Model
     var body: some View {
-        VStack(alignment:.leading,spacing:16){
+        VStack(alignment:.leading,spacing:14){
             HStack {
-                Text("BA Reference Manager").font(.title.bold())
+                Image(systemName:"waveform.circle.fill").font(.largeTitle).foregroundColor(.teal)
+                Text("BA Reference Manager 2").font(.title2.bold())
                 Spacer()
                 Button("Import profiles…"){model.importProfiles()}
                 Button("Add audio or folder…"){model.analyse()}.disabled(model.busy).buttonStyle(.borderedProminent)
+                HelpTip("Choose audio for fresh analysis on this Mac, or import a saved set of five targets. Existing profiles keep their original measurements.")
             }
             HStack{
                 Link("YouTube Music",destination:URL(string:"https://music.youtube.com/")!)
                 Button("Paste song links"){ model.paste() }
                 Button("Playlist CSV…"){ model.csv() }
+                HelpTip("Links and exported playlist rows create a list of songs to find. Attach a local recording to each, or use system audio capture below.")
                 Spacer()
                 Button("Show library"){NSWorkspace.shared.open(model.store.refs)}
                 Button("Refresh"){model.refresh()}
             }
             CapturePanel(model:model)
-            TextField("Search titles and blends",text:$model.search).textFieldStyle(.roundedBorder)
+            HStack {
+                Label("Library",systemImage:"music.note.list").font(.headline)
+                HelpTip("Open My references in BA Mix Scope 2 to load a song or blend. Older profiles can be added here. Analyse the original recordings again to update their instrument targets.")
+                Spacer()
+                TextField("Search titles and blends",text:$model.search).textFieldStyle(.roundedBorder).frame(width:280)
+            }
             List {
                 Section(header:Text("Ready in Mix Scope   ·   \(model.files.count)")){
                     ForEach(model.files.filter{model.search.isEmpty || name($0).localizedCaseInsensitiveContains(model.search)},id:\.self){ file in
@@ -510,16 +557,17 @@ struct Content: View {
                 }
             }
             HStack{
-                Text("\(model.selected.count) selected")
+                Text("\(model.selected.count) selected").monospacedDigit()
+                HelpTip("Select two or more measured titles and give the blend a name. Each distinct song contributes equally. You can still load each title separately.")
                 Button("Clear selection"){model.selected.removeAll()}
                 TextField("Blend name, e.g. Modern rock",text:$model.title)
-                Button("Save blend"){model.blend()}.disabled(model.selected.count<2 || model.title.trimmingCharacters(in:.whitespaces).isEmpty)
+                Button("Save blend"){model.blend()}.buttonStyle(.borderedProminent).disabled(model.selected.count<2 || model.title.trimmingCharacters(in:.whitespaces).isEmpty)
             }
             HStack {
                 if model.busy {ProgressView().controlSize(.small)}
                 Text(model.message).foregroundColor(.secondary).lineLimit(2)
             }.frame(height:34)
-        }.padding(24).frame(minWidth:780,minHeight:530)
+        }.padding(22).frame(minWidth:820,minHeight:590).tint(Color(red:0.03,green:0.46,blue:0.44))
     }
 }
 @main struct Manager: App {
@@ -537,7 +585,7 @@ struct Content: View {
             exit(0)
         }
     }
-    var body: some Scene {Window("BA Reference Manager",id:"library") {Content(model:model)
+    var body: some Scene {Window("BA Reference Manager 2",id:"library") {Content(model:model)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.quitCleanup()}
         .onDisappear {model.closeCaptureWindow()}
     }}

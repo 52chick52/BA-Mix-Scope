@@ -34,7 +34,12 @@ def sources():
 
 if __name__ == '__main__':
     torch.set_num_threads(3)
-    model = get_model('htdemucs').cpu().eval()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--engine', choices=['htdemucs','htdemucs_ft'], default='htdemucs_ft')
+    args = parser.parse_args()
+    model = get_model(args.engine).cpu().eval()
+    print('Testing', args.engine)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'mix.wav'
         for name, parts in sources():
@@ -43,5 +48,5 @@ if __name__ == '__main__':
             print(name, 'estimated minus original RMS in dB')
             for role, audio in parts.items():
                 error = result[role]['db'] - measure(audio, 44100)['db']
-                print(role, round(error, 4))
+                print(role, round(error, 4), 'weak' if result[role]['weak'] else '')
             print('No vocal present. Estimated vocal dBFS', round(result['vocals']['db'], 2))

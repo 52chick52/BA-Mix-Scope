@@ -74,7 +74,9 @@ inline int relative(const Levels &levels, std::array<float, 4> &live,
   float sum = 0;
   int count = 0;
   for (int i = 0; i < 4; i++) {
-    if (levels[i].empty() || !std::isfinite(live[i])) {
+    if (!std::isfinite(live[i]) ||
+        std::none_of(levels[i].begin(), levels[i].end(),
+                     [](float v) { return std::isfinite(v); })) {
       live[i] = NAN;
       continue;
     }
@@ -90,18 +92,31 @@ inline int relative(const Levels &levels, std::array<float, 4> &live,
   for (int i = 0; i < 4; i++)
     if (std::isfinite(live[i]))
       songs = std::min(songs, levels[i].size());
-  std::vector<float> centres(songs);
-  for (int i = 0; i < 4; i++)
-    if (std::isfinite(live[i]))
-      for (size_t k = 0; k < songs; k++)
-        centres[k] += levels[i][k] / count;
+  // Retain only songs with usable stems for every participating bus.
+  // Filtering each column separately would quietly pair different songs.
+  std::vector<float> centres;
+  std::vector<size_t> indices;
+  for (size_t k = 0; k < songs; ++k) {
+    float centre = 0;
+    for (int i = 0; i < 4; i++)
+      if (std::isfinite(live[i]))
+        centre += levels[i][k] / count;
+    if (std::isfinite(centre)) {
+      centres.push_back(centre);
+      indices.push_back(k);
+    }
+  }
+  if (indices.empty()) {
+    live.fill(NAN);
+    return 0;
+  }
   float ref = 0;
   for (int i = 0; i < 4; i++)
     if (std::isfinite(live[i])) {
       live[i] -= sum / count;
       auto values = centres;
-      for (size_t k = 0; k < songs; k++)
-        values[k] = levels[i][k] - centres[k];
+      for (size_t k = 0; k < indices.size(); k++)
+        values[k] = levels[i][indices[k]] - centres[k];
       target[i] = median(values);
       ref += target[i];
     }

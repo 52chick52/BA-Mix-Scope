@@ -23,12 +23,14 @@ inline float response(double f, double centre, double q, double gain,
 using Spectrum = std::array<float, 14>;
 inline std::vector<Move> fit(const Spectrum &hz, const Spectrum &live,
                              const Spectrum &low, const Spectrum &high,
-                             double rate) {
+                             double rate, float maxMove = 4,
+                             const std::array<bool, 14> *allowed = nullptr) {
   std::vector<Move> moves;
   Spectrum current = live;
   float peak = *std::max_element(live.begin(), live.end());
   auto active = [&](int b) {
-    return live[b] >= peak - 45 && hz[b] < rate * .48;
+    return (!allowed || (*allowed)[b]) && live[b] >= peak - 45 &&
+           hz[b] < rate * .48;
   };
   auto loss = [&](const Spectrum &x) {
     float sum = 0;
@@ -53,7 +55,7 @@ inline std::vector<Move> fit(const Spectrum &hz, const Spectrum &live,
                       [&](Move m) { return m.frequency == hz[b]; }))
         continue;
       for (float q : {.5f, .7f, 1.f, 1.4f, 2.f})
-        for (int n = 2; n <= 16; n++) {
+        for (int n = 2; n * .25f <= std::min(4.f, maxMove); n++) {
           float gain = std::copysign(n * .25f, d);
           Spectrum result = current;
           float offset = 0;

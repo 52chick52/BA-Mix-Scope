@@ -17,7 +17,7 @@ jobs:
           clang++ -O2 -std=c++17 FitTest.cpp -o fit && ./fit
       - name: Build and test native manager
         run: |
-          app="staging/Applications/BA Reference Manager.app"
+          app="staging/Applications/BA Reference Manager 2.app"
           mkdir -p "$app/Contents/MacOS"
           cp Manager.plist "$app/Contents/Info.plist"
           swiftc -parse-as-library -target x86_64-apple-macosx13.0 -O Manager.swift Capture.swift -o "$app/Contents/MacOS/Manager"
@@ -29,14 +29,14 @@ jobs:
         run: cmake --build build --config Release --target BAMixScope_AU --parallel 3
       - name: Package
         run: |
-          COMPONENT="$(find build -type d -name 'BA Mix Scope.component' -print -quit)"
+          COMPONENT="$(find build -type d -name 'BA Mix Scope 2.component' -print -quit)"
           test -n "$COMPONENT"
           codesign --force --deep --sign - "$COMPONENT"
           codesign --verify --strict "$COMPONENT"
-          lipo "$COMPONENT/Contents/MacOS/BA Mix Scope" -verify_arch x86_64
+          lipo "$COMPONENT/Contents/MacOS/BA Mix Scope 2" -verify_arch x86_64
           mkdir -p staging/Library/Audio/Plug-Ins/Components
-          ditto "$COMPONENT" "staging/Library/Audio/Plug-Ins/Components/BA Mix Scope.component"
-          helper="staging/Applications/BA Mix Scope"
+          ditto "$COMPONENT" "staging/Library/Audio/Plug-Ins/Components/BA Mix Scope 2.component"
+          helper="staging/Applications/BA Mix Scope 2"
           mkdir -p "$helper"
           python3 -m pip install --target tools uv==0.8.22
           cp tools/bin/uv References.py test_reference.py "$helper/"
@@ -53,34 +53,59 @@ jobs:
               bundle["BundleIsRelocatable"] = False
           path.write_bytes(plistlib.dumps(bundles))
           PYTHON
-          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope --version 0.9.0 --install-location / "BA Mix Scope.pkg"
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope2 --version 2.0.0 --install-location / "BA Mix Scope 2.pkg"
+      - name: Check installer paths and distinct Audio Unit identity
+        run: |
+          pkgutil --payload-files "BA Mix Scope 2.pkg" > payload.txt
+          python3 - <<'PYTHON'
+          import plistlib
+          from pathlib import Path
+          au = Path("Library/Audio/Plug-Ins/Components/BA Mix Scope 2.component")
+          app = Path("Applications/BA Reference Manager 2.app")
+          helper = Path("Applications/BA Mix Scope 2")
+          paths = {Path(row) for row in Path("payload.txt").read_text().splitlines()}
+          for item in paths:
+              assert any(item == root or item in root.parents or root in item.parents
+                         for root in (au, app, helper)), f"Unexpected install path {item}"
+          assert helper / "Prepare References.command" in paths
+          for root, identity in [(app, "com.badactress.mixscope2.manager"), (au, "com.badactress.mixscope2")]:
+              info = root / "Contents/Info.plist"
+              assert info in paths
+              bundle = plistlib.loads((Path("staging") / info).read_bytes())
+              assert bundle["CFBundleIdentifier"] == identity
+              if root == au:
+                  component, = bundle["AudioComponents"]
+                  assert (component["type"], component["subtype"], component["manufacturer"]) == ("aufx", "Bas2", "BaMx")
+          print("Version 2 uses separate installation paths, bundle IDs and AU subtype")
+          PYTHON
       - name: Install and validate Intel AU
         run: |
-          sudo installer -pkg "BA Mix Scope.pkg" -target /
-          test -x "/Applications/BA Mix Scope/Prepare References.command"
-          codesign --verify --strict "/Applications/BA Reference Manager.app"
-          "/Applications/BA Reference Manager.app/Contents/MacOS/Manager" --test
+          sudo installer -pkg "BA Mix Scope 2.pkg" -target /
+          pkgutil --pkg-info com.badactress.mixscope2
+          test -x "/Applications/BA Mix Scope 2/Prepare References.command"
+          codesign --verify --strict "/Applications/BA Reference Manager 2.app"
+          "/Applications/BA Reference Manager 2.app/Contents/MacOS/Manager" --test
           killall -9 AudioComponentRegistrar || true
           sleep 3
-          arch -x86_64 /usr/bin/auval -v aufx Basc BaMx
+          arch -x86_64 /usr/bin/auval -v aufx Bas2 BaMx
       - name: Test installed audio path
         run: |
           clang++ -std=c++17 Render.cpp -framework AudioToolbox -o render
           ./render
       - uses: actions/upload-artifact@v6
         with:
-          name: BA-Mix-Scope-Intel
-          path: BA Mix Scope.pkg
+          name: BA-Mix-Scope-2-Intel
+          path: BA Mix Scope 2.pkg
       - name: Exercise installed separator on generated audio
         run: |
-          export PYTHONPATH="/Applications/BA Mix Scope"
-          "/Applications/BA Mix Scope/Prepare References.command" --separate
+          export PYTHONPATH="/Applications/BA Mix Scope 2"
+          "/Applications/BA Mix Scope 2/Prepare References.command" --separate
 
       - name: Analyse generated captured tracks with the installed helper
         run: |
           job="$(mktemp -d)"
-          "/Applications/BA Reference Manager.app/Contents/MacOS/Manager" --fixture "$job"
-          "/Applications/BA Mix Scope/Prepare References.command" --batch "$job"
+          "/Applications/BA Reference Manager 2.app/Contents/MacOS/Manager" --fixture "$job"
+          "/Applications/BA Mix Scope 2/Prepare References.command" --batch "$job"
           python3 - "$job" <<'PYTHON'
           import sys,json
           from pathlib import Path

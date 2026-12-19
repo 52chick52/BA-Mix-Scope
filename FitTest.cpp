@@ -56,6 +56,12 @@ int main() {
     apply(samples, {100, 3, 1, 0}, rate);
     apply(samples, {2500, -3, 1.4f, 0}, rate);
     auto initial = measure(samples, rate);
+    std::array<bool, 14> allowed{};
+    assert(fit(bands, initial, zero, zero, rate, 2, &allowed).empty());
+    allowed[2] = true;
+    auto limited = fit(bands, initial, zero, zero, rate, 2, &allowed);
+    assert(limited.size() == 1 && limited[0].frequency == 100 &&
+           std::abs(limited[0].gain) <= 2);
     auto fixes = fit(bands, initial, zero, zero, rate);
     assert(!fixes.empty() && fixes.size() <= 3);
     for (auto move : fixes)

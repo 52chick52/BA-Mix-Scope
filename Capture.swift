@@ -112,7 +112,7 @@ enum CaptureError: LocalizedError {
 }
 
 final class SystemCapture:NSObject, SCStreamOutput, SCStreamDelegate {
-    private let queue = DispatchQueue(label:"com.badactress.mixscope.capture")
+    private let queue = DispatchQueue(label:"com.badactress.mixscope2.capture")
     private let writer:SegmentWriter
     private var streamRef:SCStream?
     private var problem:String?

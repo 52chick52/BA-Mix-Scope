@@ -1,4 +1,4 @@
-from References import measure, np, N
+from References import mark_reliability, measure, np, N
 t = np.arange(35*N)/44100
 tone = np.stack([np.sin(2*np.pi*1000*t)]*2)
 a = measure(tone, 44100)
@@ -13,6 +13,17 @@ try:
 except ValueError:
     pass
 
+# A weak source or disagreement between specialists should suppress advice,
+# even when the other stems of the same song are usable.
+levels = np.zeros((4, 4))
+levels[0, 2] = 4.1
+sample = {name: {'db': db} for name, db in
+          [('master', -12), ('drums', -15), ('bass', -21), ('other', -16), ('vocals', -39)]}
+mark_reliability(sample, levels, 'htdemucs_ft')
+assert not sample['drums']['weak'] and not sample['bass']['weak']
+assert sample['other']['weak'] and sample['vocals']['weak']
+assert sample['bass']['engine'] == 'htdemucs_ft'
+
 if __name__ == "__main__" and "--separate" in __import__("sys").argv:
     import tempfile
     import soundfile as sf
@@ -25,6 +36,8 @@ if __name__ == "__main__" and "--separate" in __import__("sys").argv:
         song = Path(tmp) / "tone.wav"
         sf.write(song, tone[0]*0.5, 44100)
         result = analyse(song, get_model('htdemucs').cpu().eval())
+        assert result['master']['engine'] == 'original' and not result['master']['weak']
+        assert result['drums']['engine'] == 'htdemucs'
         assert set(result) == {'master','drums','bass','other','vocals'}
         for target in result.values():
             assert len(target['eq']) == 14 and np.isfinite(target['eq']).all()
@@ -43,6 +56,16 @@ if __name__ == "__main__" and "--separate" in __import__("sys").argv:
         data = json.loads((job/"ready.json").read_text())
         assert len(data["songs"]) == 2
         assert all(len(row["drums"]["eq"]) == 14 for row in data["songs"].values())
+        for row in data["songs"].values():
+            assert row['master']['engine'] == 'original'
+            for role in ('drums', 'bass', 'other', 'vocals'):
+                assert row[role]['engine'] == 'htdemucs_ft'
+                assert isinstance(row[role]['weak'], bool)
+        from unittest.mock import patch
+        with patch('References.load_model', side_effect=AssertionError('missed cache')):
+            (job/'ready.json').unlink()
+            batch(job)
+            assert json.loads((job/'ready.json').read_text()) == data
         print("Folder with MP3 plus WAV produced two references after deduplication")
 
 # A dynamic arrangement with quieter bass and a louder, brighter second section.

@@ -1,3 +1,4 @@
+#include "Agreement.h"
 #include "Balance.h"
 #include <cassert>
 int main() {
@@ -37,4 +38,20 @@ int main() {
   }
   live = {0, NAN, NAN, NAN};
   assert(balance::relative(stems, live, target) == 1 && std::isnan(live[0]));
+
+  using balance::agreement;
+  assert(!agreement({}, 0).allowMove());
+  assert(!agreement({1}, 1).known() && agreement({1}, 1).allowMove());
+  assert(agreement({-2, 0, 2, 13}, 1).close() == false);
+  assert(agreement({0, 0, 2, 13}, 1).close());
+  assert(!agreement({-3, 3}, 0).allowMove());
+  assert(agreement({-2, 2}, 0).near == 2);
+  stems[0] = {NAN, -12, -3};
+  stems[1] = {-3, -16, NAN};
+  live = {-4, -8, NAN, NAN};
+  assert(balance::relative(stems, live, target) == 2 && target[0] == 2 &&
+         target[1] == -2);
+  stems[1][1] = NAN;
+  live = {-4, -8, NAN, NAN};
+  assert(balance::relative(stems, live, target) == 0 && std::isnan(live[0]));
 }

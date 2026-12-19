@@ -54,7 +54,30 @@ def measure(audio, rate):
                 width=float(100*side/total),crest=float(np.dot(power,crest)/total))
 
 
-def analyse(path, model):
+def load_model():
+    """Prefer the four source-specific Demucs specialists. Never hide a downgrade."""
+    from demucs.pretrained import get_model
+    try:
+        return get_model('htdemucs_ft').cpu().eval()
+    except (OSError, RuntimeError, EOFError) as error:
+        print(f'Specialist models unavailable ({error}). Using standard HTDemucs.', flush=True)
+    return get_model('htdemucs').cpu().eval()
+
+
+def engine(model):
+    return 'htdemucs_ft' if len(model.models) == 4 else 'htdemucs'
+
+
+def mark_reliability(result, levels, method):
+    # Model agreement is only a warning heuristic. Related models can share errors.
+    for j, role in enumerate(('drums', 'bass', 'other', 'vocals')):
+        row = result[role]
+        spread = float(np.ptp(levels[:, j]))
+        row.update(engine=method, weak=bool(row['db'] < result['master']['db'] - 24
+                                           or spread > 4.0))
+
+
+def analyse(path, model, status=None):
     import torch
     import torchaudio
     import soundfile as sf
@@ -71,22 +94,48 @@ def analyse(path, model):
     if rate != rate_out:
         mix = torchaudio.functional.resample(mix, rate, rate_out)
     result = {'master': measure(mix.numpy(), rate_out)}
+    result['master'].update(engine='original', weak=False)
     mono = mix.mean(0)
     scale = mono.std()
     if scale < 1e-8:
         raise ValueError("No usable centre signal")
+    mix = ((mix - mono.mean()) / scale)[None]
+    del mono
+    roles = ('drums', 'bass', 'other', 'vocals')
+    weights = np.asarray(model.weights)
+    if tuple(model.sources) != roles or not (np.array_equal(weights, np.eye(4)) or
+                                             np.array_equal(weights, np.ones((1, 4)))):
+        raise ValueError("Unsupported separation model")
+    # The official htdemucs_ft bag assigns one specialist to each source. Keep only
+    # that source's measurements after each pass, avoiding a second song-length
+    # tensor of all four stems. Reuse the other outputs to check level agreement.
+    levels = np.zeros(weights.shape)
     with torch.inference_mode():
-        stems = apply_model(model, ((mix-mono.mean())/scale)[None],
-                            split=True, shifts=0, progress=True)[0]
-        for name, stem in zip(model.sources, stems):
-            result[name] = measure((stem*scale).numpy(), rate_out)
+        for i, specialist in enumerate(model.models):
+            if status:
+                status(f'{i+1}/{len(model.models)}')
+            estimates = apply_model(specialist, mix, split=True, shifts=0, progress=True)[0]
+            for j, role in enumerate(roles):
+                stem = estimates[j]
+                values = stem.numpy()
+                rms = np.sqrt(np.einsum('ij,ij->', values, values, dtype=np.float64)
+                              / values.size)
+                if not np.isfinite(rms):
+                    raise ValueError("Invalid separated audio")
+                levels[i, j] = 20 * np.log10(max(rms, 1e-12))
+                if weights[i, j]:
+                    if rms == 0:
+                        result[role] = dict(eq=[0.] * 14, db=-300.)
+                    else:
+                        result[role] = measure((stem * scale).numpy(), rate_out)
+            del values, stem, estimates
+    mark_reliability(result, levels, engine(model))
     return result
 
 
 def main():
     import subprocess
     import torch
-    from demucs.pretrained import get_model
     script = '''set songs to choose file with prompt "Select WAV, AIFF, FLAC or MP3 references" with multiple selections allowed
 set paths to ""
 repeat with song in songs
@@ -100,7 +149,7 @@ return paths'''
     if target.resolve() in map(Path, files):
         raise ValueError("Choose a different output name")
     torch.set_num_threads(3)
-    model = get_model('htdemucs').cpu().eval()
+    model = load_model()
     songs = {}
     for i, path in enumerate(files):
         print("Separating", Path(path).name, flush=True)
@@ -115,7 +164,6 @@ def batch(directory):
     import hashlib
     import os
     import torch
-    from demucs.pretrained import get_model
     root = Path(directory)
     progress = root / 'progress'
     files = []
@@ -128,24 +176,30 @@ def batch(directory):
     if not files:
         progress.write_text('No MP3, WAV, AIFF or FLAC files found.')
         return
-    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-v2'
+    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-ft-v3'
     cache.mkdir(parents=True,exist_ok=True)
     torch.set_num_threads(2)
     songs = {}
     titles = {}
     model = None
     for i, path in enumerate(files):
-        progress.write_text(f'Preparing {i+1} of {len(files)}   {path.name}')
+        def report(stage):
+            progress.write_text(f'{i+1}/{len(files)}   {stage}   {path.name}')
+        report('Preparing')
         try:
-            st = path.stat()
-            key = hashlib.sha256(f'{path}:{st.st_size}:{st.st_mtime_ns}'.encode()).hexdigest()
+            # Invalidate replaced files even when their size and timestamp match.
+            with path.open('rb') as stream:
+                key = hashlib.file_digest(stream, 'sha256').hexdigest()
             saved = cache/(key+'.json')
             if saved.exists():
                 data = json.loads(saved.read_text())
             else:
                 if model is None:
-                    model = get_model('htdemucs').cpu().eval()
-                data = analyse(path,model)
+                    model = load_model()
+                label = 'Specialists' if engine(model) == 'htdemucs_ft' else 'Standard fallback'
+                data = analyse(path, model, lambda step: report(f'{label} {step}'))
+            # A standard fallback must never masquerade as a specialist cache hit.
+            if not saved.exists() and data['drums']['engine'] == 'htdemucs_ft':
                 tmp = saved.with_suffix(f'.{os.getpid()}.tmp')
                 tmp.write_text(json.dumps(data,allow_nan=False))
                 tmp.replace(saved)
@@ -153,7 +207,12 @@ def batch(directory):
             titles[str(i)] = path.stem
         except Exception as exc:
             print(path.name, exc, flush=True)
-    progress.write_text(f'Loaded {len(songs)} of {len(files)} songs.  '+('Some files failed. Check the format.' if len(songs)<len(files) else 'Shared across buses.'))
+    summary = f'Loaded {len(songs)} of {len(files)} songs.'
+    if model is not None and engine(model) != 'htdemucs_ft':
+        summary += ' Used standard fallback. Retry online for specialists.'
+    if len(songs) < len(files):
+        summary += ' Check files and first-run model download.'
+    progress.write_text(summary)
     if songs:
         (root/'ready.json').write_text(json.dumps({'songs':songs,'titles':titles},allow_nan=False))
 

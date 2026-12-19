@@ -19,7 +19,7 @@ static OSStatus feed(void *, AudioUnitRenderActionFlags *,
   return noErr;
 }
 int main() {
-  AudioComponentDescription desc = {'aufx', 'Basc', 'BaMx', 0, 0};
+  AudioComponentDescription desc = {'aufx', 'Bas2', 'BaMx', 0, 0};
   auto comp = AudioComponentFindNext(nullptr, &desc);
   assert(comp);
   AudioUnit au = nullptr;
