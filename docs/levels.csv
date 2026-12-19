@@ -1,0 +1,81 @@
+excerpt,role,model,signed_level_error_db,mean_absolute_band_error_db,estimated_stem_relative_to_mix_db
+Raft Monk - Tiring,drums,htdemucs,-0.6508,2.1539,-6.0947
+Raft Monk - Tiring,bass,htdemucs,-0.0401,8.54,-6.7997
+Raft Monk - Tiring,other,htdemucs,-2.794,3.9662,-8.5164
+Raft Monk - Tiring,vocals,htdemucs,-1.1573,2.686,-7.6078
+Raft Monk - Tiring,drums,htdemucs_ft,-0.4768,2.0937,-5.9207
+Raft Monk - Tiring,bass,htdemucs_ft,-0.0819,7.2155,-6.8415
+Raft Monk - Tiring,other,htdemucs_ft,-2.7296,4.1563,-8.4521
+Raft Monk - Tiring,vocals,htdemucs_ft,-1.1789,3.0232,-7.6294
+The Easton Ellises - Falcon 69,drums,htdemucs,-0.4737,1.1535,-5.4724
+The Easton Ellises - Falcon 69,bass,htdemucs,-0.4034,9.612,-7.3245
+The Easton Ellises - Falcon 69,other,htdemucs,0.3416,4.8898,-5.8175
+The Easton Ellises - Falcon 69,vocals,htdemucs,-3.6038,4.3653,-9.3831
+The Easton Ellises - Falcon 69,drums,htdemucs_ft,-0.5515,1.4914,-5.5502
+The Easton Ellises - Falcon 69,bass,htdemucs_ft,-0.4955,7.0833,-7.4165
+The Easton Ellises - Falcon 69,other,htdemucs_ft,-0.5933,4.4091,-6.7524
+The Easton Ellises - Falcon 69,vocals,htdemucs_ft,-2.0655,2.9699,-7.8447
+BKS - Bulldozer,drums,htdemucs,-0.3744,1.5222,-5.1883
+BKS - Bulldozer,bass,htdemucs,-0.8579,5.4857,-7.834
+BKS - Bulldozer,other,htdemucs,-1.4379,1.5911,-7.0285
+BKS - Bulldozer,vocals,htdemucs,-1.1236,2.706,-8.0834
+BKS - Bulldozer,drums,htdemucs_ft,-0.4111,1.6543,-5.225
+BKS - Bulldozer,bass,htdemucs_ft,-0.8464,5.3332,-7.8224
+BKS - Bulldozer,other,htdemucs_ft,-1.515,1.962,-7.1056
+BKS - Bulldozer,vocals,htdemucs_ft,-1.1906,2.2879,-8.1504
+Georgia Wonder - Siren,drums,htdemucs,-0.4224,0.4152,-5.8754
+Georgia Wonder - Siren,bass,htdemucs,0.0135,8.5931,-7.4962
+Georgia Wonder - Siren,other,htdemucs,-2.2779,3.0494,-8.3478
+Georgia Wonder - Siren,vocals,htdemucs,-0.3359,1.9719,-5.2727
+Georgia Wonder - Siren,drums,htdemucs_ft,-0.3977,0.7933,-5.8507
+Georgia Wonder - Siren,bass,htdemucs_ft,0.1227,7.6233,-7.3869
+Georgia Wonder - Siren,other,htdemucs_ft,-2.1364,3.0568,-8.2063
+Georgia Wonder - Siren,vocals,htdemucs_ft,-0.3679,1.993,-5.3047
+Hollow Ground - Ill Fate,drums,htdemucs,-0.649,1.816,-7.2218
+Hollow Ground - Ill Fate,bass,htdemucs,-0.4545,12.2911,-7.1072
+Hollow Ground - Ill Fate,other,htdemucs,-3.5321,2.1497,-7.4407
+Hollow Ground - Ill Fate,vocals,htdemucs,-0.8039,2.4541,-8.2282
+Hollow Ground - Ill Fate,drums,htdemucs_ft,-0.5435,1.4457,-7.1163
+Hollow Ground - Ill Fate,bass,htdemucs_ft,-0.5662,7.664,-7.219
+Hollow Ground - Ill Fate,other,htdemucs_ft,-3.901,2.1615,-7.8096
+Hollow Ground - Ill Fate,vocals,htdemucs_ft,-0.8069,3.728,-8.2311
+Ben Carrigan - We'll Talk About It All Tonight,drums,htdemucs,-0.6389,1.4376,-5.408
+Ben Carrigan - We'll Talk About It All Tonight,bass,htdemucs,-0.1532,5.2886,-5.0623
+Ben Carrigan - We'll Talk About It All Tonight,other,htdemucs,-0.9315,0.7353,-7.9699
+Ben Carrigan - We'll Talk About It All Tonight,vocals,htdemucs,-1.4601,1.7985,-9.0906
+Ben Carrigan - We'll Talk About It All Tonight,drums,htdemucs_ft,-0.5385,1.4045,-5.3076
+Ben Carrigan - We'll Talk About It All Tonight,bass,htdemucs_ft,-0.1547,6.1488,-5.0638
+Ben Carrigan - We'll Talk About It All Tonight,other,htdemucs_ft,-0.8741,0.9191,-7.9125
+Ben Carrigan - We'll Talk About It All Tonight,vocals,htdemucs_ft,-1.4545,2.4613,-9.0849
+Bobby Nobody - Stitch Up,drums,htdemucs,-1.4046,1.7753,-7.9851
+Bobby Nobody - Stitch Up,bass,htdemucs,0.0438,4.7583,-7.6058
+Bobby Nobody - Stitch Up,other,htdemucs,-1.9366,2.339,-6.3201
+Bobby Nobody - Stitch Up,vocals,htdemucs,-0.4788,1.2769,-7.1025
+Bobby Nobody - Stitch Up,drums,htdemucs_ft,-1.2959,2.0625,-7.8765
+Bobby Nobody - Stitch Up,bass,htdemucs_ft,0.3136,4.422,-7.3359
+Bobby Nobody - Stitch Up,other,htdemucs_ft,-1.8745,2.6169,-6.258
+Bobby Nobody - Stitch Up,vocals,htdemucs_ft,-0.4265,2.245,-7.0502
+The Long Wait - Dark Horses,drums,htdemucs,-0.3653,1.3811,-8.3535
+The Long Wait - Dark Horses,bass,htdemucs,-0.0375,8.6783,-5.9036
+The Long Wait - Dark Horses,other,htdemucs,-1.0339,3.2204,-7.0298
+The Long Wait - Dark Horses,vocals,htdemucs,-0.4093,0.9018,-5.6889
+The Long Wait - Dark Horses,drums,htdemucs_ft,-0.4284,1.1242,-8.4167
+The Long Wait - Dark Horses,bass,htdemucs_ft,0.0134,9.659,-5.8528
+The Long Wait - Dark Horses,other,htdemucs_ft,-1.0672,2.5535,-7.0631
+The Long Wait - Dark Horses,vocals,htdemucs_ft,-0.5228,1.7138,-5.8023
+Girls Under Glass - We Feel Alright,drums,htdemucs,-0.8331,1.2969,-5.6932
+Girls Under Glass - We Feel Alright,bass,htdemucs,-1.9642,11.0853,-9.9903
+Girls Under Glass - We Feel Alright,other,htdemucs,-1.1893,2.6029,-6.8875
+Girls Under Glass - We Feel Alright,vocals,htdemucs,-0.8417,1.7733,-6.6699
+Girls Under Glass - We Feel Alright,drums,htdemucs_ft,-1.0414,1.2877,-5.9014
+Girls Under Glass - We Feel Alright,bass,htdemucs_ft,-1.6645,10.742,-9.6905
+Girls Under Glass - We Feel Alright,other,htdemucs_ft,-1.2639,2.7645,-6.9622
+Girls Under Glass - We Feel Alright,vocals,htdemucs_ft,-0.8687,1.0836,-6.6969
+Moosmusic - Big Dummy Shake,drums,htdemucs,-0.3621,1.3236,-5.2187
+Moosmusic - Big Dummy Shake,bass,htdemucs,-0.2651,7.6995,-7.8899
+Moosmusic - Big Dummy Shake,other,htdemucs,-1.1842,2.1482,-9.4237
+Moosmusic - Big Dummy Shake,vocals,htdemucs,-0.2846,2.774,-4.9828
+Moosmusic - Big Dummy Shake,drums,htdemucs_ft,-0.4073,1.449,-5.2639
+Moosmusic - Big Dummy Shake,bass,htdemucs_ft,-0.3018,8.3803,-7.9266
+Moosmusic - Big Dummy Shake,other,htdemucs_ft,-1.1081,2.3332,-9.3476
+Moosmusic - Big Dummy Shake,vocals,htdemucs_ft,-0.3071,3.8474,-5.0053
