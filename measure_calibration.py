@@ -79,7 +79,8 @@ def evaluate(model, archive, member, tmp):
 if __name__ == '__main__':
     archive, part, count = sys.argv[1:4]
     torch.set_num_threads(2)
-    model = get_model('htdemucs_ft').cpu().eval()
+    method = sys.argv[4] if len(sys.argv)>4 else 'htdemucs_ft'
+    model = get_model(method).cpu().eval()
     with ZipFile(archive) as data, tempfile.TemporaryDirectory() as tmp:
         for i,(stage,name) in enumerate(split(data)):
             if i % int(count)!=int(part):

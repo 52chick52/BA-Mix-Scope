@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        part: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -32,4 +32,4 @@ jobs:
           curl --retry 3 -fsSL https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip -o sample.zip
           echo '365f66acffc57282e474a4c24b32afec3678258c50b8d45646ac849b0a287df3  sample.zip' | sha256sum -c -
       - name: Compare estimates with recorded stems
-        run: python measure_calibration.py sample.zip ${{ matrix.part }} 12
+        run: python measure_calibration.py sample.zip ${{ matrix.part }} 6 htdemucs
