@@ -10,19 +10,14 @@ inline void Editor::prepare() {
     padding = p.margin;
     lastFrame = -1;
     recommendations.clear();
-    usable = matching = checked = 0;
-    adjustment = {};
-    tolerance = {};
-    guard = {};
+    usable = checked = 0;
+    corrections = {};
     std::vector<int> engines;
-    allowed = {};
-    agreement = {};
     mid = {};
     lo = {};
     hi = {};
     std::vector<int> ids;
     std::vector<float> widths, crests;
-    int specialist = 0, manual = 0;
     for (int k = 0; k < int(refs.size()); ++k) {
       if (p.weak(p.role, k))
         continue;
@@ -34,9 +29,6 @@ inline void Editor::prepare() {
       if (k >= meta.size())
         continue;
       auto info = meta[k];
-      auto method = info.getProperty("engine", "").toString();
-      specialist += method == "htdemucs_ft";
-      manual += method == "manual";
       auto width = info.getProperty("width", var()),
            crest = info.getProperty("crest", var());
       if (number(width))
@@ -45,34 +37,21 @@ inline void Editor::prepare() {
         crests.push_back(float(crest));
     }
     usable = int(ids.size());
-    engineLabel = usable == 0        ? ""
-                  : manual == usable ? "Manual"
-                  : p.role == 4      ? (manual ? "Mix + manual" : "Full mix")
-                  : specialist == usable ? "Demucs FT"
-                  : specialist           ? "Mixed models"
-                                         : "Standard / legacy";
     targetWidth = widths.empty() ? float(NAN) : quant(widths, .5f);
     targetCrest = crests.empty() ? float(NAN) : quant(crests, .5f);
     if (usable)
       for (int b = 0; b < B; ++b) {
-        std::vector<float> a, lows, highs;
+        std::vector<float> lows, highs;
         double sum = 0;
-        int risk = 0;
         for (int index = 0; index < usable; ++index) {
           int k = ids[index], engine = engines[index];
           float delta = 0;
-          if (engine >= 0 && p.calibrated) {
-            auto &entry = calibration::profiles[engine][p.role];
-            delta = entry.delta[b];
-            risk = jmax(risk, entry.guard[b]);
-            tolerance[b] += entry.p90[b] / usable;
-          }
-          adjustment[b] += delta / usable;
+          if (engine >= 0 && p.calibrated)
+            delta = calibration::profiles[engine][p.role].delta[b];
           if (bassAnchor())
             delta -= balance::bassOffset(refs[k]);
           float v = refs[k][b] + delta;
           sum += v;
-          a.push_back(v);
           auto edge = [&](const char *key) {
             if (k >= meta.size())
               return v;
@@ -89,34 +68,17 @@ inline void Editor::prepare() {
         mid[b] = float(sum / usable);
         lo[b] = jmin(mid[b], quant(lows, .25f)) - padding;
         hi[b] = jmax(mid[b], quant(highs, .75f)) + padding;
-        guard[b] = risk;
-        agreement[b] = balance::agreement(a, mid[b]);
-        matching += agreement[b].close();
       }
   }
-  if (p.reading.done() && lastFrame < 0) {
+  if (usable && p.reading.done() && lastFrame < 0) {
     lastFrame = p.frames;
-    auto x = comparison(true);
-    float floor = *std::max_element(x.begin(), x.end()) - 35.f;
-    float refFloor = *std::max_element(mid.begin(), mid.end()) - 35.f;
-    Curve eqLo = lo, eqHi = hi;
-    for (int b = 0; b < B; ++b) {
-      allowed[b] = guard[b] < 2 && agreement[b].allowMove() && x[b] >= floor &&
-                   mid[b] >= refFloor;
-      // Increase the threshold for proposing a move, never the reference
-      // shading.
-      auto uncertainty = balance::uncertainty(tolerance[b], usable);
-      eqLo[b] = jmin(eqLo[b], mid[b] - uncertainty);
-      eqHi[b] = jmax(eqHi[b], mid[b] + uncertainty);
-      if (guard[b] == 1) {
-        eqLo[b] -= .75f;
-        eqHi[b] += .75f;
-      }
-    }
-    if (usable)
-      recommendations =
-          balance::fit(hz, x, eqLo, eqHi, p.sr, p.role == 4 ? 2.f : 4.f,
-                       &allowed, bassAnchor());
+    auto held = comparison(true);
+    for (int b = 0; b < B; ++b)
+      corrections[b] = balance::correction(held[b], lo[b], hi[b]);
+    auto audible = balance::presence(held, mid);
+    recommendations =
+        balance::fit(hz, held, lo, hi, p.sr, p.role == 4 ? 2.f : 4.f,
+                     bassAnchor(), &audible);
   }
 }
 
@@ -132,7 +94,7 @@ inline void Editor::paint(Graphics &g) {
   bool relative = p.flat && usable;
   auto held = comparison(true);
   auto total = int(p.refs[p.role].size());
-  auto skipped = total - usable;
+  bool show = done && usable;
   auto signedDb = [](float d, int n = 1) {
     if (std::abs(d) < .5f * std::pow(10.f, -n))
       d = 0;
@@ -165,9 +127,20 @@ inline void Editor::paint(Graphics &g) {
   key(327, mint, "Target");
   key(425, p.showLive ? amber : quiet, "Live");
   key(507, done ? blue : quiet, "20 s average");
-  constexpr float left = 65, top = 110, width = 790, height = 163;
-  auto xx = [](int b) {
-    return 65.f + 790.f * float(std::log(hz[b] / 40.f) / std::log(400.f));
+  constexpr float left = 65, top = 110, width = 790;
+  const int height = master ? 164 : 195;
+  auto xx = bandX;
+  auto bandLevel = [&](int b, int x, int y) {
+    auto d = corrections[b];
+    auto col = d == 0 ? mint : amber;
+    text(g, show ? signedDb(held[b] - mid[b]) : String("--"), x, y, 56, 20,
+         show ? col : muted, 15, true, centre);
+    if (show)
+      text(g,
+           d < 0   ? "CUT"
+           : d > 0 ? "BOOST"
+                   : "IN",
+           x, y + 19, 56, 16, col, 11.5f, true, centre);
   };
   auto yy = [&](float v) {
     return relative ? top + height * (12.f - jlimit(-12.f, 12.f, v)) / 24.f
@@ -188,9 +161,10 @@ inline void Editor::paint(Graphics &g) {
       nearest = b;
     g.setColour(edge.withAlpha(.55f));
     g.drawVerticalLine(x, top, top + height);
-    text(g, freq(hz[b]), x - 22, 277, 44, 19, muted, 12.5f, false, centre);
-    auto c = !agreement[b].known() ? edge : agreement[b].close() ? mint : amber;
-    box(g, x - 19, 301, 38, 4, c, 2);
+    text(g, freq(hz[b]), x - 22, master ? 279 : 311, 44, 19, muted, 13, false,
+         centre);
+    if (master)
+      bandLevel(b, x - 28, 298);
   }
   auto plot = [&](float v, int b) { return yy(relative ? v - mid[b] : v); };
   if (usable) {
@@ -233,49 +207,39 @@ inline void Editor::paint(Graphics &g) {
   if (cursorX >= 0) {
     g.setColour(ink.withAlpha(.65f));
     g.drawVerticalLine(cursorX, top, top + height);
-    String f =
-        String(roundToInt(40. * std::pow(400., (cursorX - left) / width))) +
-        " Hz";
-    String detail = "Nearest band  " + freq(hz[nearest]) + " Hz";
-    if (done && usable)
-      f += "    " + signedDb(held[nearest] - mid[nearest]) + " dB at " +
-           freq(hz[nearest]);
-    if (usable >= 2)
-      detail = freq(hz[nearest]) + " Hz    " + String(agreement[nearest].near) +
-               " of " + String(usable) + " within 2 dB";
-    int x = jlimit(66, 633, cursorX - 110);
-    box(g, x, 112, 220, checked ? 68 : 47, ink, 7);
-    if (checked) {
-      String cue = (guard[nearest] == 2 || !agreement[nearest].allowMove())
-                       ? "EQ withheld"
-                   : guard[nearest] == 1 ? "Cautious EQ"
-                                         : "Standard EQ";
-      text(g, "Cal " + signedDb(adjustment[nearest], 2) + " dB   /   " + cue, x,
-           155, 220, 21, panel, 13, false, centre);
+    int cursorHz = roundToInt(40. * std::pow(400., (cursorX - left) / width));
+    if (cursorX == roundToInt(xx(nearest)))
+      cursorHz = int(hz[nearest]);
+    String f = String(cursorHz) + " Hz";
+    int b = nearest;
+    if (cursorHz != int(hz[b]))
+      f += "    /    " + String(int(hz[b])) + " Hz band";
+    int x = cursorX > 590 ? cursorX - 259 : cursorX + 9;
+    box(g, x, 112, 250, show ? 91 : usable ? 49 : 28, ink, 7);
+    text(g, f, x, 115, 250, 21, ground, 14, true, centre);
+    if (usable)
+      text(g,
+           "Range   " + signedDb(lo[b] - mid[b], 2) + " to " +
+               signedDb(hi[b] - mid[b], 2) + " dB",
+           x, 136, 250, 21, panel, 14, false, centre);
+    if (show) {
+      text(g, "20 s average   " + signedDb(held[b] - mid[b], 2) + " dB", x, 157,
+           250, 21, panel, 14, false, centre);
+      float d = corrections[b];
+      String action = "In range";
+      if (d != 0)
+        action =
+            (std::abs(d) < .01f ? String("<0.01") : String(std::abs(d), 2)) +
+            (d < 0 ? " dB above range   /   CUT"
+                   : " dB below range   /   BOOST");
+      text(g, action, x, 178, 250, 21, ground, 14, true, centre);
     }
-    text(g, f, x, 114, 220, 21, ground, 14, true, centre);
-    text(g, detail, x, 135, 220, 20, panel, 13, false, centre);
   }
-  text(g, "Agreement", 33, 318, 101, 27, ink, 15, true);
-  String summary = usable > 1 ? String(matching) + " / 14 bands agree   /   " +
-                                    String(usable) + " targets"
-                   : usable   ? "Single target   /   Agreement unavailable"
-                   : total    ? "No usable stems"
-                              : "Load two or more songs";
-  text(g, summary, 166, 318, 308, 27, usable > 1 ? mint : muted, 14, true);
-  String note = engineLabel;
-  if (checked)
-    note += "   /   Calibrated";
-  else if (!p.calibrated && !master && usable)
-    note += "   /   Original";
-  if (skipped)
-    note +=
-        (note.isEmpty() ? "" : "   /   ") + String(skipped) + " weak skipped";
-  if (flash.isNotEmpty())
-    note = flash;
-  if (p.network->busy)
-    note = p.network->message;
-  text(g, note, 445, 318, 415, 27, skipped ? amber : muted, 13, false, right);
+  String note = p.network->busy ? p.network->message : flash;
+  if (note.isNotEmpty()) {
+    box(g, 84, 229, 752, 34, well, 8);
+    text(g, note, 96, 231, 728, 30, ink, 14, false, centre);
+  }
 
   bool waiting = reading.waiting(Time::getMillisecondCounter());
   auto phase = done               ? "Complete   /   EQ held"
@@ -304,23 +268,27 @@ inline void Editor::paint(Graphics &g) {
       box(g, x, 418, 226, 49, well, 8);
       text(g, String(int(m.frequency)) + " Hz", x + 12, 420, 108, 29, ink, 17,
            true);
-      text(g, signedDb(m.gain, 2) + " dB", x + 108, 420, 106, 29,
-           m.gain > 0 ? amber : blue, 16, true, right);
+      text(g, signedDb(m.gain, 2) + " dB", x + 108, 420, 106, 29, amber, 16,
+           true, right);
       text(g, "Q  " + String(m.q, 2), x + 12, 445, 80, 19, muted, 13);
       text(g, m.gain > 0 ? "BOOST" : "CUT", x + 124, 445, 90, 19, muted, 12,
            true, right);
     }
   } else {
-    auto msg = !usable ? (total ? "EQ withheld for weak stems"
+    bool outside = std::any_of(corrections.begin(), corrections.end(),
+                               [](float d) { return d != 0; });
+    auto msg = !usable ? (total ? "No usable target for this role"
                                 : "Choose a target to compare this role")
                : !reading.started ? "Press Measure for a 20 second EQ reading"
                : !done            ? "Collecting your average"
-                                  : "No clear EQ moves";
-    auto hint = !usable ? "Load a song or blend from My references."
-                : !done ? "Keep this window open. Suggestions will hold until "
-                          "you measure again."
-                        : "Small or uncertain differences may be skipped. "
-                          "Compare by ear before making changes.";
+               : outside          ? "Outside the EQ frequency range"
+                                  : "Within reference range";
+    auto hint =
+        !usable   ? "Load a song or blend from My references."
+        : !done   ? "Keep this window open. Suggestions will hold until "
+                    "you measure again."
+        : outside ? "Check the highest band your project sample rate supports."
+                  : "All 14 bands are inside the shading. No EQ suggested.";
     text(g, msg, 170, 417, 681, 26, ink, 16, true);
     text(g, hint, 170, 443, 692, 22, muted, 14);
   }
@@ -378,17 +346,13 @@ inline void Editor::paint(Graphics &g) {
     }
   } else {
     text(g, "Band levels", 33, 491, 102, 33, ink, 16, true);
-    text(g, "20 s average minus target in dB", 165, 491, 414, 33, muted, 14);
+    text(g, "20 s average relative to the green line (dB)", 165, 491, 414, 33,
+         muted, 14);
     for (int b = 0; b < B; ++b) {
       int x = 30 + 60 * b;
       box(g, x, 526, 56, 54, well, 6);
-      text(g, freq(hz[b]), x, 530, 56, 20, muted, 13, false, centre);
-      bool show = done && usable;
-      auto col = !show || !allowed[b]                 ? muted
-                 : held[b] < lo[b] || held[b] > hi[b] ? amber
-                                                      : mint;
-      text(g, show ? signedDb(held[b] - mid[b]) : String("--"), x, 549, 56, 25,
-           col, 15, true, centre);
+      text(g, freq(hz[b]), x, 527, 56, 17, muted, 13, false, centre);
+      bandLevel(b, x, 543);
     }
     text(g,
          p.send ? "Post-fader monitoring   /   Adjust the original Logic fader."
@@ -407,16 +371,17 @@ inline void Editor::paint(Graphics &g) {
                   String advice) {
     box(g, x, 647, 426, 51, panel, 9);
     text(g, name, x + 16, 650, 112, 25, ink, 15, true);
-    if (done)
+    if (done && std::isfinite(value))
       text(g,
            String(value, 1) + unit +
                (std::isfinite(ref) ? "    /    Target " + String(ref, 1) + unit
                                    : ""),
            x + 147, 650, 261, 25, blue, 14, true, right);
     text(g,
-         !done                ? "Available after a 20 second reading."
-         : std::isfinite(ref) ? advice
-                              : "Load a measured reference for comparison.",
+         !done                   ? "Available after a 20 second reading."
+         : !std::isfinite(value) ? "No measurement available."
+         : std::isfinite(ref)    ? advice
+                                 : "Load a measured reference for comparison.",
          x + 16, 673, 397, 20, muted, 13);
   };
   float w = p.stats.width(), c = p.stats.crest();

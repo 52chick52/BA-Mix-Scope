@@ -1,14 +1,18 @@
 // Evaluate a known-match situation. The test input is the original isolated
 // part. The single-song target is the estimated stem of the same recording.
 // Translation by the reference truth cancels in the loss, so zero versus
-// signed error is equivalent. Use the measured presence mask from both sides.
+// signed error is equivalent. The 2.2 fitter uses the measured presence mask to
+// rank moves.
 #include "../Calibration.h"
 #include "../Fit.h"
+#include "LegacyFit.h"
 #include <cassert>
 #include <iostream>
 
 using namespace balance;
+enum Stage { raw, calibrated, guarded, visible, stages };
 struct Counts {
+  int trials = 0, correct = 0, wrong = 0;
   int total = 0, nonempty = 0, moves = 0;
   double gain = 0;
   void add(const std::vector<Move> &result) {
@@ -24,8 +28,7 @@ int main() {
   constexpr Spectrum hz = {40,   63,   100,  160,  250,  400,   630,
                            1000, 1600, 2500, 4000, 6300, 10000, 16000};
   int model, role;
-  Counts counts[2][3]{};
-  int correct[2][3]{}, wrong[2][3]{}, trials[2][3]{};
+  Counts counts[2][stages]{};
   while (std::cin >> model >> role) {
     assert(model >= 0 && model < 2 && role >= 0 && role < 4);
     Spectrum error{}, zero{};
@@ -36,16 +39,21 @@ int main() {
       std::cin >> x;
     assert(std::cin.good());
     auto &profile = calibration::profiles[model][role];
-    for (int stage = 0; stage < 3; ++stage) {
+    for (int stage = 0; stage < stages; ++stage) {
+      Counts &c = counts[model][stage];
       auto allowed = active;
-      bool bass = stage > 0 && role == 1;
+      bool bass = stage != raw && role == 1;
+      auto anchor =
+          stage == visible ? balance::bassOffset : legacy21::bassOffset;
+      auto responseAt =
+          stage == visible ? balance::response : legacy21::response;
       auto lo = zero, hi = zero;
       for (int k = 0; k < 14; k++) {
-        float centre = error[k] + (stage ? profile.delta[k] : 0) -
-                       (bass ? bassOffset(error) : 0);
+        float centre = error[k] + (stage == raw ? 0 : profile.delta[k]) -
+                       (bass ? anchor(error) : 0);
         float range = 1;
-        if (stage == 2) {
-          range = std::max(range, uncertainty(profile.p90[k], 1));
+        if (stage == guarded) {
+          range = std::max(range, legacy21::uncertainty(profile.p90[k], 1));
           if (profile.guard[k] == 1)
             range += .75f;
           if (profile.guard[k] == 2)
@@ -54,19 +62,24 @@ int main() {
         lo[k] = centre - range;
         hi[k] = centre + range;
       }
-      counts[model][stage].add(fit(hz, zero, lo, hi, 44100, 4, &allowed, bass));
-      // Sensitivity check using the same filter response model as the fitter.
-      // Keep the measured masks fixed. This is not a listening test.
+      auto advice = [&](const Spectrum &live) {
+        if (stage == visible)
+          return balance::fit(hz, live, lo, hi, 44100, 4, bass, &active);
+        return legacy21::fit(hz, live, lo, hi, 44100, 4, &allowed, bass);
+      };
+      c.add(advice(zero));
+      // Apply the same perturbations to each policy. Select trials with
+      // signal at the test centre, independent of the fitter's band choices.
       int centre = role < 2 ? 2 : 9;
       if (!active[centre])
         continue;
       auto bell = [&](float f, float q, float gain) {
         Spectrum shape{};
         for (int k = 0; k < 14; ++k)
-          shape[k] = response(hz[k], f, q, gain, 44100);
+          shape[k] = responseAt(hz[k], f, q, gain, 44100);
         float offset = 0;
         if (bass)
-          offset = bassOffset(shape);
+          offset = anchor(shape);
         else
           for (int k = 3; k <= 10; ++k)
             offset += shape[k] / 8;
@@ -75,31 +88,33 @@ int main() {
         return shape;
       };
       for (float gain : {-6.f, 6.f}) {
-        ++trials[model][stage];
+        ++c.trials;
         auto x = bell(hz[centre], 1.4f, gain);
-        auto moves = fit(hz, x, lo, hi, 44100, 4, &allowed, bass);
+        auto moves = advice(x);
         float change = 0;
         for (auto m : moves)
           change += bell(m.frequency, m.q, m.gain)[centre];
         float toward = std::abs(x[centre]) - std::abs(x[centre] + change);
         if (toward > .5f)
-          ++correct[model][stage];
+          ++c.correct;
         if (toward < -.5f)
-          ++wrong[model][stage];
+          ++c.wrong;
       }
     }
   }
-  for (auto &m : counts) {
-    for (auto &c : m) {
-      auto i = &m - counts;
-      auto k = &c - m;
-      std::cout << "Perturbations " << trials[i][k] << " helped "
-                << correct[i][k] << " hurt " << wrong[i][k] << " | ";
-      std::cout << c.total << " comparisons, " << c.nonempty
-                << " with suggestions, " << c.moves << " moves, " << c.gain
-                << " dB total absolute proposed gain\n";
+  const char *labels[stages] = {"Original", "Calibration only", "2.1 guarded",
+                                "2.2 visible range"};
+  for (int i = 0; i < 2; ++i) {
+    const auto &m = counts[i];
+    for (int k = 0; k < stages; ++k) {
+      const Counts &c = m[k];
+      std::cout << (i ? "FT" : "Standard") << " / " << labels[k] << " | "
+                << "Perturbations " << c.trials << " helped " << c.correct
+                << " hurt " << c.wrong << " | " << c.total << " comparisons, "
+                << c.nonempty << " with suggestions, " << c.moves << " moves, "
+                << c.gain << " dB total absolute proposed gain\n";
     }
-    if (!m[0].total || m[2].moves >= m[0].moves)
+    if (!m[raw].total || m[guarded].moves >= m[raw].moves)
       return 1;
   }
 }

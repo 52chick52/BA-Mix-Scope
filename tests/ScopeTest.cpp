@@ -61,6 +61,62 @@ int main(int argc, char **argv) {
           << std::endl;
     }
   }
+  // A widely spread two-song blend has its mean at zero and quartiles
+  // at +/-2 dB at 160 Hz. Add 1 dB to make the visible edges +/-3.
+  for (int role : {0, 4}) {
+    Scope bus;
+    bus.role = role;
+    bus.sync();
+    bus.prepareToPlay(48000, 128);
+    Editor view(bus);
+    Curve a{}, b{};
+    a[3] = -4;
+    b[3] = 4;
+    bus.refs[role] = {a, b};
+    bus.referenceName = "Wide blend";
+    for (float db : {-3.f, -2.5f, 3.f, 3.1f, -3.1f, 4.f}) {
+      bus.flat = true;
+      bus.showLive = false;
+      bus.margin = 1;
+      bus.resetMeasurement();
+      Curve power{};
+      power.fill(1);
+      // Cancel out level normalisation without adding any other overshoots.
+      power[3] = std::pow(10.f, db / 10);
+      for (int i = 4; i <= 10; ++i)
+        power[i] = std::pow(10.f, -db / 70);
+      while (bus.reading.count < bus.durationFrames() - 1)
+        bus.reading.accept(power, 1);
+      check(view.suggestedMoves().empty());
+      bus.reading.accept(power, 2);
+      bus.frames = bus.durationFrames();
+      view.timerCallback();
+      check(view.targetCurve()[3] == 0 && bus.reading.done());
+      auto delta = view.bandCorrections();
+      auto moves = view.suggestedMoves();
+      if (std::abs(db) <= 3) {
+        check(delta[3] == 0 && moves.empty());
+        if (role == 0 && db == 3)
+          screenshot(view, "edge22");
+      } else {
+        check(std::abs(delta[3] - (std::copysign(3.f, db) - db)) < .0001f);
+        check(moves.size() == 1 && moves[0].frequency == 160 &&
+              moves[0].gain * db < 0);
+        if (role == 0 && db == 4)
+          screenshot(view, "cut22");
+        bus.energy.fill(10);
+        bus.flat = !bus.flat;
+        check(delta == view.bandCorrections());
+        bus.margin = 2;
+        check(view.bandCorrections()[3] == 0 && view.suggestedMoves().empty());
+        bus.margin = 1;
+        check(view.suggestedMoves().size() == 1);
+      }
+    }
+    std::cout << "160 Hz blend, inclusive edges, held advice and Extra range "
+                 "passed for role "
+              << role << std::endl;
+  }
   Scope mix, drums, bass;
   Editor master(mix), ed(drums);
   drums.role = 0;
@@ -183,8 +239,8 @@ int main(int argc, char **argv) {
       ed.timerCallback();
       screenshot(ed, "drum2");
       MouseEvent event(Desktop::getInstance().getMainMouseSource(),
-                       {425.f, 200.f}, {}, 0, 0, 0, 0, 0, &ed, &ed,
-                       Time::getCurrentTime(), {425.f, 200.f},
+                       {415.f, 552.f}, {}, 0, 0, 0, 0, 0, &ed, &ed,
+                       Time::getCurrentTime(), {415.f, 552.f},
                        Time::getCurrentTime(), 0, false);
       static_cast<Component &>(ed).mouseMove(event);
       screenshot(ed, "hover2");
@@ -195,12 +251,17 @@ int main(int argc, char **argv) {
           check(tip->getTooltip().isNotEmpty());
           ++tips;
         }
-      check(tips == 10);
+      check(tips == 9);
     }
     check(!master.suggestedMoves().empty());
-    for (auto move : master.suggestedMoves())
-      check(std::abs(move.gain) <= 2 && move.frequency != 160 &&
-            move.frequency != 1000 && move.frequency != 16000);
+    for (auto *view : {&master, &ed}) {
+      auto delta = view->bandCorrections();
+      for (auto move : view->suggestedMoves()) {
+        auto b = std::find(hz.begin(), hz.end(), move.frequency) - hz.begin();
+        check(b < B && move.gain * delta[b] > 0);
+        check(std::abs(move.gain) <= (view == &master ? 2 : 4));
+      }
+    }
     auto held = mix.live(true);
     feed(mix, .02);
     check(held == mix.live(true));

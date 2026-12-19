@@ -56,12 +56,32 @@ int main() {
     apply(samples, {100, 3, 1, 0}, rate);
     apply(samples, {2500, -3, 1.4f, 0}, rate);
     auto initial = measure(samples, rate);
-    std::array<bool, 14> allowed{};
-    assert(fit(bands, initial, zero, zero, rate, 2, &allowed).empty());
-    allowed[2] = true;
-    auto limited = fit(bands, initial, zero, zero, rate, 2, &allowed);
-    assert(limited.size() == 1 && limited[0].frequency == 100 &&
-           std::abs(limited[0].gain) <= 2);
+    Spectrum low{}, high{};
+    low.fill(-3);
+    high.fill(3);
+    for (float value : {-3.f, -2.f, 0.f, 2.f, 3.f}) {
+      auto held = zero;
+      held[3] = value;
+      assert(correction(value, -3, 3) == 0);
+      assert(fit(bands, held, low, high, rate).empty());
+    }
+    for (float value : {-12.f, -3.1f, -3.01f, 3.01f, 3.1f, 12.f}) {
+      auto held = zero;
+      held[3] = value;
+      auto moves = fit(bands, held, low, high, rate, 2);
+      assert(moves.size() == 1 && moves.front().frequency == 160);
+      assert(moves[0].gain * value < 0 && std::abs(moves[0].gain) <= 2);
+    }
+    assert(correction(2, -1, 4) == 0 && correction(-2, -1, 4) == 1);
+    auto quiet = zero;
+    quiet[0] = -65;
+    auto audible = presence(quiet, zero);
+    auto subtle = fit(bands, quiet, low, high, rate, 4, false, &audible);
+    assert(subtle.size() == 1 && subtle[0].frequency == 40 &&
+           subtle[0].gain > 0 && subtle[0].gain <= 1);
+    quiet[3] = 5;
+    auto ranked = fit(bands, quiet, low, high, rate, 4, false, &audible);
+    assert(ranked[0].frequency == 160 && ranked[0].gain < 0);
     auto fixes = fit(bands, initial, zero, zero, rate);
     assert(!fixes.empty() && fixes.size() <= 3);
     for (auto move : fixes)

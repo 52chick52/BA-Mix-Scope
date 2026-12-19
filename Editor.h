@@ -4,13 +4,10 @@ class Editor : public AudioProcessorEditor, private Timer {
   Scope &p;
   ui::Skin skin;
   TooltipWindow tooltips{this, 350};
-  std::array<ui::Help, 10> help;
+  std::array<ui::Help, 9> help;
   TextButton options{"More"};
-  std::array<balance::Agreement, B> agreement{};
-  std::array<bool, B> allowed{};
   std::vector<balance::Move> recommendations;
-  int usable = 0, matching = 0;
-  String engineLabel;
+  int usable = 0;
   uint32 until = 0;
   String flash;
   void notice(String msg, NotificationType = dontSendNotification) {
@@ -20,9 +17,7 @@ class Editor : public AudioProcessorEditor, private Timer {
   }
   ComboBox roles;
   TextButton folder{"Folder"}, library{"Load library"};
-  Curve lo{}, hi{}, mid{}, adjustment{};
-  std::array<int, B> guard{};
-  Curve tolerance{};
+  Curve lo{}, hi{}, mid{}, corrections{};
   int checked = 0;
   bool bassAnchor() const { return p.role == 1 && checked > 0; }
   Curve comparison(bool held = false) {
@@ -105,8 +100,13 @@ class Editor : public AudioProcessorEditor, private Timer {
         f.setValue(v, dontSendNotification);
     }
   }
+  static float bandX(int b) {
+    return 65.f + 790.f * float(std::log(hz[b] / 40.f) / std::log(400.f));
+  }
   void mouseMove(const MouseEvent &e) override {
-    int x = e.x >= 65 && e.x <= 855 && e.y >= 110 && e.y <= 317 ? e.x : -1;
+    int x = e.x >= 65 && e.x <= 855 && e.y >= 110 && e.y <= 340 ? e.x : -1;
+    if (p.role != 4 && e.x >= 30 && e.x < 870 && e.y >= 526 && e.y < 580)
+      x = roundToInt(bandX((e.x - 30) / 60));
     if (x != cursorX) {
       cursorX = x;
       repaint();
@@ -132,6 +132,11 @@ public:
     const ScopedLock lock(p.stateLock);
     prepare();
     return mid;
+  }
+  Curve bandCorrections() {
+    const ScopedLock lock(p.stateLock);
+    prepare();
+    return corrections;
   }
   const auto &suggestedMoves() {
     const ScopedLock lock(p.stateLock);
@@ -549,6 +554,7 @@ public:
     roles.setSelectedId(p.role + 1, dontSendNotification);
     send.setToggleState(p.send, dontSendNotification);
     send.setVisible(p.role != 4);
+    updateBandHelp();
     margin.setValue(p.margin, dontSendNotification);
     refreshFaders();
     auto before = p.frames;
@@ -582,6 +588,26 @@ public:
     for (int i = 0; i < 4; ++i)
       faders[i].setBounds(636, 519 + 28 * i, 226, 26);
   }
+  int helpRole = -1;
+  void updateBandHelp() {
+    if (helpRole == p.role)
+      return;
+    helpRole = p.role;
+    String desc =
+        p.role == 4
+            ? "Balance compares at least two linked groups with the same "
+              "groups "
+              "in the reference. Leave Logic faders at unity for insert trims. "
+              "For "
+              "fader readings, use a unity post-fader send to a silent aux and "
+              "enable On post-fader aux there."
+            : "Numbers show your 20 second average minus the green line, in "
+              "dB. "
+              "IN means inside the shading or on its edge. CUT means above the "
+              "range and BOOST means below. Hover over a band for its limits.";
+    help[6].setTitle(desc);
+    help[6].setTooltip(desc);
+  }
   void setupHelp() {
     help[0].setup(
         *this, 382, 20,
@@ -594,43 +620,30 @@ public:
         "Songs and Folder prepare audio offline. More saves or loads a "
         "library, adds a measurement or clears one role.");
     help[2].setup(*this, 285, 72,
-                  "Green is the average in dB of the usable songs. Shading "
-                  "shows the typical "
-                  "range. Orange follows playback. Blue holds your completed "
-                  "reading. Flat target displays differences from green. Hover "
-                  "for frequency and calibration. Use More to compare with the "
-                  "original.");
-    help[3].setup(*this, 137, 322,
-                  "Agreement compares whole-song targets. Teal marks bands "
-                  "where at least 75% are within 2 dB of the average. Amber "
-                  "means wider variation. Grey means fewer than two targets. "
-                  "Agreement cannot prove a separation is right.");
-    help[4].setup(
+                  "Green shows the reference average. Shading is the target "
+                  "range. Blue holds your 20 second reading. Orange follows "
+                  "playback. Hover for frequency and range.");
+    help[3].setup(
         *this, 163, 369,
         "Press Measure and play a comparable section for 20 seconds with this "
         "window open. Silence pauses the count. The result holds until you "
         "remeasure. The mix bus uses the original full song.");
-    help[5].setup(
+    help[4].setup(
         *this, 663, 369,
-        "Extra range adds this many dB of tolerance above and below the "
-        "target. Calibration also allows for separation errors when suggesting "
-        "EQ.");
-    help[6].setup(
+        "Widen or narrow the shaded range on both sides. Band colours and "
+        "EQ suggestions update using your last 20 second reading.");
+    help[5].setup(
         *this, 122, 421,
         "Try one bell filter in your own EQ, then replay and measure the same "
         "section. Q sets how narrow the filter is. Moves are limited to 2 dB "
         "on the mix and 4 dB on buses. No automatic EQ.");
-    help[7].setup(
-        *this, 134, 498,
-        "Balance compares the active linked roles with the same roles in "
-        "references. Link at least two groups. Leave Logic faders at unity for "
-        "insert trims. For real fader readings use a unity post-fader send to "
-        "a silent aux, then enable On post-fader aux there.");
-    help[8].setup(*this, 139, 652,
+    help[6].setup(*this, 134, 498, "");
+    updateBandHelp();
+    help[7].setup(*this, 139, 652,
                   "Percentage of stereo energy in the side signal. Zero is "
                   "mono. A high reading can indicate cancellation. Check in "
                   "mono before adding width.");
-    help[9].setup(*this, 569, 652,
+    help[8].setup(*this, 569, 652,
                   "Peak above average level, energy weighted over short "
                   "windows. Arrangement and limiting also affect this number. "
                   "It cannot determine a compressor setting.");
@@ -639,8 +652,7 @@ public:
     load.setTooltip("Choose one or more songs to separate and blend.");
     folder.setTooltip(
         "Analyse the supported audio files in a folder and its subfolders.");
-    options.setTooltip("Load, save, capture or clear targets. Toggle "
-                       "instrument calibration here.");
+    options.setTooltip("Load, save, capture or clear targets.");
     flat.setTooltip("Align the target with 0 dB to see the differences.");
     liveSwitch.setTooltip("Show or hide the orange live trace.");
     restart.setTooltip("Start a fresh 20 second reading for this role.");

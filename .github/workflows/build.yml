@@ -59,7 +59,7 @@ jobs:
               bundle["BundleIsRelocatable"] = False
           path.write_bytes(plistlib.dumps(bundles))
           PYTHON
-          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope2 --version 2.1.0 --install-location / "BA Mix Scope 2.pkg"
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope2 --version 2.2.0 --install-location / "BA Mix Scope 2.pkg"
       - name: Check installer paths and distinct Audio Unit identity
         run: |
           pkgutil --payload-files "BA Mix Scope 2.pkg" > payload.txt
