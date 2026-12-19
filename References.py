@@ -7,7 +7,104 @@ N = 8192
 HZ = [40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000]
 
 
-def measure(audio, rate):
+def k_powers(audio, rate):
+    """One BS.1770 mean-square power per 200 ms, averaged over channels."""
+    frame = int(round(rate * 0.2))
+    count = audio.shape[1]
+    if not count:
+        return np.empty(0)
+    # Overlap-save on the BS.1770 shelf and high-pass transfer functions. One
+    # full 200 ms of input history makes the slower pole's tail negligible.
+    size = 1 << (8 * frame - 1).bit_length()
+    z = np.exp(-2j * np.pi * np.fft.rfftfreq(size))
+    def section(frequency, q, numerator):
+        k = np.tan(np.pi * frequency / rate)
+        a0 = 1 + k / q + k*k
+        b0, b1, b2 = numerator(k, q, a0)
+        return ((b0 + b1*z + b2*z*z) /
+                (1 + (2*(k*k - 1)*z + (1 - k/q + k*k)*z*z) / a0))
+
+    vh = 10**(3.999843853973347 / 20)
+    vb = vh**0.4996667741545416
+    response = section(1681.974450955533, 0.7071752369554196, lambda k, q, a0: (
+        (vh + vb*k/q + k*k) / a0, 2*(k*k - vh) / a0, (vh - vb*k/q + k*k) / a0))
+    response *= section(38.13547087602444, 0.5003270373238773, lambda k, q, a0: (1, -2, 1))
+
+    length = min(count, frame)
+    frames = count // length
+    batch = size // frame - 1
+    powers = np.empty(frames)
+    block = np.zeros((audio.shape[0], size))
+    for first in range(0, frames, batch):
+        stop = min(frames, first + batch)
+        begin, end = first * length, stop * length
+        history = min(begin, frame)
+        block.fill(0)
+        block[:, frame-history:frame+end-begin] = audio[:, begin-history:end]
+        output = np.fft.irfft(np.fft.rfft(block) * response, n=size)
+        valid = output[:, frame:frame+end-begin].reshape(audio.shape[0], -1, length)
+        powers[first:stop] = np.mean(valid**2, axis=(0, 2))
+    return powers
+
+
+def active_k_db(audio, rate):
+    """Active K-weighted level with no LUFS offset."""
+    return _active_level(k_powers(audio, rate))
+
+
+def _active_level(powers):
+    above = powers[powers > 1e-10]
+    if not len(above) or not np.isfinite(powers).all():
+        return None
+    kept = above[above >= .1 * above.mean()]
+    return float(10 * np.log10(kept.mean()))
+
+
+def dense_windows(powers):
+    """Select simultaneous frames in the best non-overlapping 4 s passages.
+
+    Input rows are the mix, drums, bass, other and vocals, in 200 ms units.
+    """
+    mix, *stems = np.asarray(powers, dtype=np.float64)
+    n, size = len(mix), 20
+    selected = np.zeros(n, dtype=bool)
+    if len(stems) != 4 or n < size or not np.isfinite(powers).all():
+        return selected
+    together = (mix > 1e-10) & (mix >= np.percentile(mix, 90) * 10**(-6/10))
+    for row in stems:
+        audible = row[row > 1e-10]
+        if not audible.size:
+            return selected
+        together &= (row > 1e-10) & (row >= .1 * audible.mean())
+        together &= row >= mix * 10**(-24/10)
+    counts = np.convolve(together, np.ones(size, dtype=int), mode='valid')
+    energies = np.convolve(mix, np.ones(size), mode='valid')
+    remaining = max(1, round(.2 * n / size))
+    for start in np.lexsort((-energies, -counts)):
+        if counts[start] < 12:
+            break
+        window = slice(start, start + size)
+        if selected[window].any():
+            continue
+        selected[window] = True
+        remaining -= 1
+        if remaining == 0:
+            break
+    return selected & together
+
+
+def _add_dense_levels(result, frames):
+    roles = ('master', 'drums', 'bass', 'other', 'vocals')
+    if any(key not in frames for key in roles):
+        return
+    powers = np.stack([frames[key] for key in roles])
+    mask = dense_windows(powers)
+    if mask.any():
+        for role, level in zip(roles, powers[:, mask].mean(axis=1)):
+            result[role]['denseKDb'] = float(10 * np.log10(level))
+
+
+def measure(audio, rate, powers=None):
     # Keep one vote per recording, independent of its overall gain.
     bins = np.fft.rfftfreq(N, 1 / rate)
     window = np.hanning(N)
@@ -49,9 +146,13 @@ def measure(audio, rate):
     sections = sections[section_power >= section_power.max()*0.001]
     low, high = np.percentile(shape(sections),[10,90],axis=0)
     crest = 10*np.log10(np.maximum(1,peaks**2/np.maximum(1e-30,power)))
-    return dict(eq=centre.tolist(), db=float(10*np.log10(total/blocks)),
+    result = dict(eq=centre.tolist(), db=float(10*np.log10(total/blocks)),
                 lower=np.minimum(low,centre).tolist(),upper=np.maximum(high,centre).tolist(),
                 width=float(100*side/total),crest=float(np.dot(power,crest)/total))
+    active = _active_level(k_powers(audio, rate) if powers is None else powers)
+    if active is not None:
+        result['activeKDb'] = active
+    return result
 
 
 def load_model():
@@ -93,7 +194,8 @@ def analyse(path, model, status=None):
     rate_out = model.samplerate
     if rate != rate_out:
         mix = torchaudio.functional.resample(mix, rate, rate_out)
-    result = {'master': measure(mix.numpy(), rate_out)}
+    frames = {'master': k_powers(mix.numpy(), rate_out)}
+    result = {'master': measure(mix.numpy(), rate_out, frames['master'])}
     result['master'].update(engine='original', weak=False)
     mono = mix.mean(0)
     scale = mono.std()
@@ -121,9 +223,11 @@ def analyse(path, model, status=None):
                 if not audio.any():
                     result[role] = dict(eq=[0.] * 14, db=-300.)
                 else:
-                    result[role] = measure(audio, rate_out)
+                    frames[role] = k_powers(audio, rate_out)
+                    result[role] = measure(audio, rate_out, frames[role])
                 del audio
             del estimates
+    _add_dense_levels(result, frames)
     mark_reliability(result, engine(model))
     return result
 
@@ -171,7 +275,7 @@ def batch(directory):
     if not files:
         progress.write_text('No MP3, WAV, AIFF or FLAC files found.')
         return
-    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-ft-v4'
+    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-ft-v6'
     cache.mkdir(parents=True,exist_ok=True)
     torch.set_num_threads(2)
     songs = {}

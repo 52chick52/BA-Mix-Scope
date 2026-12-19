@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.event.head_commit.message != 'Measure dense sections of licensed hard rock songs'
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5

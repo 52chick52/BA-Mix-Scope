@@ -1,0 +1,29 @@
+name: Measure dense rock passages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['measure_rock.py']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [1419657, 1419659, 1032333, 1032340, 1387152, 1383727, 1393516, 1393523, 759146, 759137, 1221533]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch licensed hard rock recording
+        run: curl --retry 3 -fsSL "https://mp3d.jamendo.com/?trackid=${{ matrix.track }}&format=mp32" -o song.mp3
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Prepare measurement tools
+        run: |
+          python -m pip install uv==0.8.22
+          uv pip install --system numpy==1.26.4 soundfile==0.13.1 demucs==4.0.1 torch==2.2.2+cpu torchaudio==2.2.2+cpu --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+      - name: Separate full track and compare overlapping parts
+        run: python measure_rock.py ${{ matrix.track }} song.mp3
