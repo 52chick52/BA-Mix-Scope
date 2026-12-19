@@ -22,6 +22,7 @@ class Editor : public AudioProcessorEditor, private Timer {
   TextButton folder{"Folder"}, library{"Load library"};
   Curve lo{}, hi{}, mid{}, adjustment{};
   std::array<int, B> guard{};
+  Curve tolerance{};
   int checked = 0;
   bool bassAnchor() const { return p.role == 1 && checked > 0; }
   Curve comparison(bool held = false) {
@@ -612,7 +613,8 @@ public:
     help[5].setup(
         *this, 663, 369,
         "Extra range adds this many dB of tolerance above and below the "
-        "target. It reduces EQ suggestions without changing agreement.");
+        "target. Calibration also allows for separation errors when suggesting "
+        "EQ.");
     help[6].setup(
         *this, 122, 421,
         "Try one bell filter in your own EQ, then replay and measure the same "

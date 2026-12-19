@@ -21,6 +21,11 @@ inline float response(double f, double centre, double q, double gain,
   return n ? float(10 * std::log10(total / n)) : 0.f;
 }
 using Spectrum = std::array<float, 14>;
+// A few songs can share systematic error. Never assume that averaging
+// more than four independent sources removes the residual error.
+inline float uncertainty(float p90, int songs) {
+  return p90 / std::sqrt(float(std::clamp(songs, 1, 4)));
+}
 inline float bassOffset(const Spectrum &curve) {
   float offset = 0;
   for (int b = 0; b < 5; ++b)

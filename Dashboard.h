@@ -12,6 +12,7 @@ inline void Editor::prepare() {
     recommendations.clear();
     usable = matching = checked = 0;
     adjustment = {};
+    tolerance = {};
     guard = {};
     std::vector<int> engines;
     allowed = {};
@@ -64,6 +65,7 @@ inline void Editor::prepare() {
             auto &entry = calibration::profiles[engine][p.role];
             delta = entry.delta[b];
             risk = jmax(risk, entry.guard[b]);
+            tolerance[b] += entry.p90[b] / usable;
           }
           adjustment[b] += delta / usable;
           if (bassAnchor())
@@ -103,6 +105,9 @@ inline void Editor::prepare() {
                    mid[b] >= refFloor;
       // Increase the threshold for proposing a move, never the reference
       // shading.
+      auto uncertainty = balance::uncertainty(tolerance[b], usable);
+      eqLo[b] = jmin(eqLo[b], mid[b] - uncertainty);
+      eqHi[b] = jmax(eqHi[b], mid[b] + uncertainty);
       if (guard[b] == 1) {
         eqLo[b] -= .75f;
         eqHi[b] += .75f;
@@ -241,7 +246,8 @@ inline void Editor::paint(Graphics &g) {
     int x = jlimit(66, 633, cursorX - 110);
     box(g, x, 112, 220, checked ? 68 : 47, ink, 7);
     if (checked) {
-      String cue = guard[nearest] == 2   ? "EQ withheld"
+      String cue = (guard[nearest] == 2 || !agreement[nearest].allowMove())
+                       ? "EQ withheld"
                    : guard[nearest] == 1 ? "Cautious EQ"
                                          : "Standard EQ";
       text(g, "Cal " + signedDb(adjustment[nearest], 2) + " dB   /   " + cue, x,
@@ -313,7 +319,7 @@ inline void Editor::paint(Graphics &g) {
     auto hint = !usable ? "Load a song or blend from My references."
                 : !done ? "Keep this window open. Suggestions will hold until "
                           "you measure again."
-                        : "Only active bands with enough agreement qualify. "
+                        : "Small or uncertain differences may be skipped. "
                           "Compare by ear before making changes.";
     text(g, msg, 170, 417, 681, 26, ink, 16, true);
     text(g, hint, 170, 443, 692, 22, muted, 14);
