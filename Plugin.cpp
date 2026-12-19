@@ -1,4 +1,5 @@
 #include "Balance.h"
+#include "Character.h"
 #include "Fit.h"
 #include "Measurement.h"
 #include <algorithm>
@@ -16,7 +17,9 @@ struct Meter {
   std::atomic<float> power{0};
   std::atomic<unsigned> stamp{0};
 };
+using Details = std::array<Array<var>, 5>;
 struct Network {
+  Details details;
   ChildProcess helper;
   File job;
   bool busy = false;
@@ -62,6 +65,8 @@ public:
   SharedResourcePointer<Network> network;
   Meter meter;
   balance::Levels levels;
+  Details details;
+  CharacterStats stats;
   float margin = 1;
   bool send = false, flat = false;
 
@@ -70,6 +75,7 @@ public:
   void publish() {
     const ScopedLock guard(network->mutex);
     network->blend = refs;
+    network->details = details;
     network->targets = levels;
     network->masters = masters;
     seen = ++network->revision;
@@ -79,6 +85,7 @@ public:
     const ScopedLock guard(network->mutex);
     if (seen != network->revision) {
       refs = network->blend;
+      details = network->details;
       levels = network->targets;
       masters = network->masters;
       seen = network->revision;
@@ -202,6 +209,7 @@ public:
     frames = 0;
     energy.fill(0);
     reading.reset(sr, start);
+    stats = {};
     ++generation;
     slot = 0;
     flush = true;
@@ -295,7 +303,6 @@ public:
         for (int k = first[b]; k < last[b]; k++)
           p[b] += work[k] * work[k];
     }
-    slot.store(0);
     float sum = 0;
     for (float x : p)
       sum += x;
@@ -303,9 +310,12 @@ public:
       float alpha = 1.0f / float(jmin(frames + 1, 5));
       for (int b = 0; b < B; b++)
         energy[b] = energy[b] * (1 - alpha) + p[b] * alpha;
+      if (reading.running() && std::isfinite(sum))
+        stats.add(snapshot);
       reading.accept(p, Time::getMillisecondCounter());
       frames = jmin(frames + 1, 1000000);
     }
+    slot.store(0);
   }
   Curve live(bool slow = false) {
     Curve x{};
@@ -355,11 +365,21 @@ public:
       all.add(var(rows));
     }
     o->setProperty("refs", var(all));
+    Array<var> info;
+    for (auto &group : details)
+      info.add(var(group));
+    o->setProperty("details", var(info));
     MemoryOutputStream out(m, false);
     out << JSON::toString(var(o.get()));
   }
   void readLibrary(const var &v) {
     levels = {};
+    details = {};
+    auto meta = v.getProperty("details", var());
+    if (auto *rows = meta.getArray(); rows && rows->size() == 5)
+      for (int k = 0; k < 5; k++)
+        if (auto *row = (*rows)[k].getArray())
+          details[k] = *row;
     masters.clear();
     auto db = v.getProperty("masters", var());
     if (auto *list = db.getArray())
@@ -415,6 +435,7 @@ class Editor : public AudioProcessorEditor, private Timer {
   ComboBox roles;
   TextButton folder{"Folder"}, library{"Load library"};
   Curve lo{}, hi{}, mid{};
+  float targetWidth = NAN, targetCrest = NAN;
   int cached = -1, which = -1, lastFrame = -1;
   float padding = -1;
   String moves;
@@ -621,6 +642,7 @@ public:
     clear.onClick = [this] {
       const ScopedLock lock(p.stateLock);
       p.refs[p.role].clear();
+      p.details[p.role].clear();
       if (p.role < 4)
         p.levels[p.role].clear();
       else
@@ -631,6 +653,10 @@ public:
       const ScopedLock lock(p.stateLock);
       if (p.reading.done()) {
         p.refs[p.role].push_back(p.live(true));
+        DynamicObject::Ptr info = new DynamicObject();
+        info->setProperty("width", p.stats.width());
+        info->setProperty("crest", p.stats.crest());
+        p.details[p.role].add(var(info.get()));
         p.publish();
         status.setText("Captured measured tonal average.",
                        dontSendNotification);
@@ -738,6 +764,7 @@ public:
       return;
     }
     balance::Levels lv;
+    Details meta;
     std::vector<float> masterDb;
     std::array<std::vector<Curve>, 5> incoming;
     const String names[] = {"drums", "bass", "other", "vocals", "master"};
@@ -757,6 +784,7 @@ public:
                 }
                 if (valid) {
                   incoming[g].push_back(c);
+                  meta[g].add(song.value.getProperty(names[g], var()));
                   auto db = song.value.getProperty(names[g], var())
                                 .getProperty("db", var());
                   if ((db.isDouble() || db.isInt()) && std::isfinite(float(db)))
@@ -770,6 +798,7 @@ public:
       if (!incoming[g].empty()) {
         count += int(incoming[g].size());
         p.refs[g] = std::move(incoming[g]);
+        p.details[g] = std::move(meta[g]);
         if (g < 4)
           p.levels[g] = std::move(lv[g]);
       }
@@ -869,13 +898,38 @@ public:
       padding = p.margin;
       lastFrame = -1;
       moves.clear();
+      auto &meta = p.details[p.role];
+      auto metric = [&](const char *key) {
+        std::vector<float> vals;
+        for (auto &item : meta) {
+          auto v = item.getProperty(key, var());
+          if ((v.isDouble() || v.isInt()) && std::isfinite(float(v)))
+            vals.push_back(float(v));
+        }
+        return vals.empty() ? float(NAN) : quant(vals, .5f);
+      };
+      targetWidth = metric("width");
+      targetCrest = metric("crest");
       if (!refs.empty())
         for (int b = 0; b < B; b++) {
-          std::vector<float> a;
-          for (auto &c : refs)
-            a.push_back(c[b]);
-          lo[b] = quant(a, .25f) - p.margin;
-          hi[b] = quant(a, .75f) + p.margin;
+          std::vector<float> a, lows, highs;
+          for (int i = 0; i < int(refs.size()); i++) {
+            float v = refs[i][b];
+            a.push_back(v);
+            auto edge = [&](const char *key) {
+              if (i >= meta.size())
+                return v;
+              auto values = meta[i].getProperty(key, var());
+              auto *row = values.getArray();
+              if (!row || row->size() != B || !std::isfinite(float((*row)[b])))
+                return v;
+              return float((*row)[b]);
+            };
+            lows.push_back(jmin(v, edge("lower")));
+            highs.push_back(jmax(v, edge("upper")));
+          }
+          lo[b] = quant(lows, .25f) - p.margin;
+          hi[b] = quant(highs, .75f) + p.margin;
           mid[b] = quant(a, .5f);
         }
     }
@@ -1027,9 +1081,10 @@ public:
                 210);
       }
       g.setColour(Colours::white);
-      label("Levels relative to active groups. Trim changes audio at the "
-            "instrument insert. Leave Logic faders at 0 dB.",
-            20, 690, 780);
+      if (!complete)
+        label("Levels relative to active groups. Trim changes audio at the "
+              "instrument insert. Leave Logic faders at 0 dB.",
+              20, 690, 780);
     } else {
       g.drawText(complete ? "Measured average minus target in dB    /    + "
                             "means above the target, - means below"
@@ -1060,10 +1115,41 @@ public:
                  "silent aux and tick On post-fader aux there.",
                  20, 645, 780, 25, Justification::centredLeft);
     }
-    if (p.role != 4)
+    if (p.role != 4 && !complete)
       g.drawText("After adjusting your EQ, measure the same passage again. "
                  "Turn Live off to hide the orange line.",
                  20, 683, 780, 25, Justification::centredLeft);
+    if (complete) {
+      auto card = [&](int left, String name, float value, float target,
+                      String unit, String advice) {
+        g.setColour(Colour(0xff202a35));
+        g.fillRoundedRectangle(float(left), 678.f, 385.f, 40.f, 5.f);
+        g.setColour(Colour(0xffa5bdff));
+        auto comparison = std::isfinite(target)
+                              ? "    /    Target " + String(target, 1) + unit
+                              : String();
+        g.drawText(name + "   " + String(value, 1) + unit + comparison,
+                   left + 9, 679, 366, 18, Justification::centredLeft);
+        g.setColour(Colours::white);
+        g.setFont(13);
+        g.drawText(std::isfinite(target)
+                       ? advice
+                       : String("Reanalyse the reference for comparison."),
+                   left + 9, 698, 366, 18, Justification::centredLeft);
+        g.setFont(14);
+      };
+      float w = p.stats.width(), c = p.stats.crest();
+      card(20, "Stereo width", w, targetWidth, "%",
+           w > 50                ? "Check mono compatibility before widening."
+           : w < targetWidth - 5 ? "Narrower. Try wider panning and check mono."
+           : w > targetWidth + 5 ? "Wider. Check the centre in mono."
+                                 : "Similar side energy.");
+      card(415, "Peak / RMS", c, targetCrest, " dB",
+           c > targetCrest + 2 ? "More transient. Try light compression by ear."
+           : c < targetCrest - 2
+               ? "Less punch. Check attack or ease compression."
+               : "Similar peak contrast.");
+    }
     g.drawText((complete && !refs.empty() ? String("EQ   /   ") : String()) +
                    moves,
                20, 443, 780, 24, Justification::centredLeft);

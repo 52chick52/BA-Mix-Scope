@@ -12,6 +12,16 @@ final class SegmentWriter {
     private var active = 0
     private var length = 0
     private var gap = 0
+    private var video: String?
+    // Called on the same serial queue as consume. A late update after a gap
+    // must not split the first few buffers of the new song a second time.
+    func trackChanged(_ id:String?) {
+        guard playlist, !finished else {return}
+        if let id = id, let prior = video, id != prior, active >= 48000*5 {
+            closeTrack()
+        }
+        video = id
+    }
     private var total = 0
     private var pending: [AVAudioPCMBuffer] = []
     private(set) var saved: [URL] = []
@@ -61,9 +71,9 @@ final class SegmentWriter {
         if lastLevel < -55 {
             gap += n
             if file != nil {
-                if playlist && gap >= 96000 { closeTrack() }
+                if playlist && video == nil && gap >= 96000 { closeTrack() }
                 else if gap <= 96000 { pending.append(buffer) }
-                else if !playlist {
+                else if !playlist || video != nil {
                     for item in pending {try file?.write(from:item)}
                     pending.removeAll()
                     try file?.write(from:buffer)
@@ -145,6 +155,9 @@ final class SystemCapture:NSObject, SCStreamOutput, SCStreamDelegate {
             lastAudio = Date()
         } catch {problem = error.localizedDescription}
     }
+    func updateVideo(_ id:String?) {
+        queue.async { self.writer.trackChanged(id) }
+    }
     func status() -> (String,Bool,String?) {
         queue.sync {
             if Date().timeIntervalSince(lastAudio)>60 {problem = "No audio stream received. Check permissions and playback."}
@@ -212,6 +225,19 @@ func captureTest(_ directory:URL) throws {
             precondition(abs(readback.floatChannelData![c][i]-first.floatChannelData![c][i])<0.00001)
         }
     }
+    let continuous = SegmentWriter(directory,"Continuous",true)
+    continuous.trackChanged("aaaaaaaaaaa")
+    for _ in 0..<30 {try continuous.consume(first)}
+    for _ in 0..<24 {try continuous.consume(quiet)}
+    for _ in 0..<30 {try continuous.consume(first)}
+    continuous.trackChanged("aaaaaaaaaaa")
+    precondition(continuous.saved.isEmpty)
+    continuous.trackChanged("bbbbbbbbbbb")
+    for _ in 0..<60 {try continuous.consume(second)}
+    let parts = continuous.finish()
+    precondition(parts.count==2)
+    for part in parts {try FileManager.default.removeItem(at:part)}
+    print("Gapless ID change split two tracks and kept a 2.4 second pause inside the first song")
     let single = SegmentWriter(directory,"Discard",false)
     try single.consume(first)
     precondition(single.finish().isEmpty)

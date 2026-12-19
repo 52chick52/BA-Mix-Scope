@@ -8,24 +8,50 @@ HZ = [40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 1600
 
 
 def measure(audio, rate):
-    # Channels first, identical bins and Hann window to the AU.
+    # Keep one vote per recording, independent of its overall gain.
     bins = np.fft.rfftfreq(N, 1 / rate)
     window = np.hanning(N)
-    total = np.zeros(len(bins))
-    power = 0.
+    channels = audio.shape[0]
     blocks = audio.shape[1] // N
-    if not blocks:
-        raise ValueError("Recording too short")
+    if not blocks or channels not in (1, 2):
+        raise ValueError("Expected at least one mono or stereo window")
+    indices = [np.flatnonzero((bins >= f/1.26) & (bins < f*1.26)) for f in HZ]
+    bands = np.zeros((blocks, len(HZ)))
+    power = np.zeros(blocks)
+    peaks = np.zeros(blocks)
+    side = 0.
     for start in range(0, blocks, 32):
-        block = audio[:, start*N:min(start+32, blocks)*N].reshape(-1, N)
-        power += np.sum(block**2, dtype=np.float64)
-        total += (abs(np.fft.rfft(block * window))**2).sum(axis=0)
-    if not np.isfinite(power) or power <= 0:
+        end = min(start+32, blocks)
+        block = audio[:, start*N:end*N].reshape(channels, -1, N)
+        power[start:end] = np.mean(block**2, axis=(0,2), dtype=np.float64)
+        peaks[start:end] = np.max(np.abs(block), axis=(0,2))
+        if channels == 2:
+            side += np.sum((block[0]-block[1])**2, dtype=np.float64)/(4*N)
+        fft = (abs(np.fft.rfft(block * window))**2).sum(axis=0)
+        for b, idx in enumerate(indices):
+            bands[start:end,b] = fft[:,idx].sum(axis=1)
+    total = power.sum()
+    if not np.isfinite(total) or total <= 0:
         raise ValueError("Silent or invalid audio")
-    bands = [total[(bins >= f/1.26) & (bins < f*1.26)].sum() for f in HZ]
-    db = 10*np.log10(np.maximum(1e-20, np.array(bands)/blocks))
-    return dict(eq=(db-db[3:11].mean()).tolist(),
-                db=float(10*np.log10(power/(blocks*N*audio.shape[0]))))
+
+    def shape(values):
+        db = 10*np.log10(np.maximum(1e-20,values))
+        return db-db[...,3:11].mean(axis=-1,keepdims=True)
+
+    centre = shape(bands.mean(axis=0))
+    # Overlapping eight-second passages. Exclude near-silent stem bleed.
+    size = min(blocks, max(1,round(rate*8/N)))
+    starts = list(range(0, blocks-size+1, max(1,size//2)))
+    if starts[-1] != blocks-size:
+        starts.append(blocks-size)
+    section_power = np.array([power[i:i+size].mean() for i in starts])
+    sections = np.array([bands[i:i+size].mean(axis=0) for i in starts])
+    sections = sections[section_power >= section_power.max()*0.001]
+    low, high = np.percentile(shape(sections),[10,90],axis=0)
+    crest = 10*np.log10(np.maximum(1,peaks**2/np.maximum(1e-30,power)))
+    return dict(eq=centre.tolist(), db=float(10*np.log10(total/blocks)),
+                lower=np.minimum(low,centre).tolist(),upper=np.maximum(high,centre).tolist(),
+                width=float(100*side/total),crest=float(np.dot(power,crest)/total))
 
 
 def analyse(path, model):
@@ -102,7 +128,7 @@ def batch(directory):
     if not files:
         progress.write_text('No MP3, WAV, AIFF or FLAC files found.')
         return
-    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-v1'
+    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-v2'
     cache.mkdir(parents=True,exist_ok=True)
     torch.set_num_threads(2)
     songs = {}

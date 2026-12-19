@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 struct BandData: Codable, Equatable {
     let eq: [Double]
     let db: Double
+    var lower: [Double]? = nil
+    var upper: [Double]? = nil
+    var width: Double? = nil
+    var crest: Double? = nil
 }
 typealias Song = [String: BandData]
 struct Library: Codable {
@@ -37,10 +41,57 @@ func videoIDs(_ text:String) -> [String] {
     }
 }
 func name(_ url:URL) -> String { url.deletingPathExtension().lastPathComponent }
+// URL processing stays local. No scripts are injected into web pages.
+func youtubeTrack(_ raw:String) -> String? {
+    guard let url = URLComponents(string:raw),url.scheme == "https",
+          ["www.youtube.com","youtube.com","music.youtube.com"].contains(url.host ?? ""),
+          url.path == "/watch", let id = url.queryItems?.first(where:{$0.name=="v"})?.value,
+          id.count==11,videoIDs(id)==[id] else {return nil}
+    return id
+}
+
+@MainActor final class BrowserWatch {
+    private var script:NSAppleScript?
+    private var browserID = ""
+    private(set) var denied = false
+    func configure(_ browser:String){
+        script = nil
+        denied = false
+        let target:String
+        switch browser {
+        case "Safari":
+            browserID = "com.apple.Safari"
+            target = "URL of current tab of front window"
+        case "Chrome":
+            browserID = "com.google.Chrome"
+            target = "URL of active tab of front window"
+        default:return
+        }
+        script = NSAppleScript(source:"""
+        with timeout of 1 second
+            tell application id "\(browserID)"
+                if (count of windows) is 0 then return ""
+                set u to \(target)
+                if u starts with "https://music.youtube.com/watch?" or u starts with "https://www.youtube.com/watch?" or u starts with "https://youtube.com/watch?" then return u
+            end tell
+        end timeout
+        return ""
+        """)
+    }
+    func current() -> String? {
+        guard let script = script,!denied,
+              !NSRunningApplication.runningApplications(withBundleIdentifier:browserID).isEmpty else {return nil}
+        var error:NSDictionary?
+        let raw = script.executeAndReturnError(&error).stringValue ?? ""
+        if (error?["NSAppleScriptErrorNumber"] as? NSNumber)?.intValue == -1743 {denied = true}
+        return youtubeTrack(raw)
+    }
+}
 struct SavedProfile: Codable {
     let refs: [[[Double]]]
     let levels: [[Double]]
     let masters: [Double]
+    var details: [[BandData]]? = nil
     func convert() throws -> Library {
         let roles = ["drums","bass","other","vocals","master"]
         let db = levels + [masters]
@@ -50,7 +101,17 @@ struct SavedProfile: Codable {
         var library = Library(songs:[:])
         for i in masters.indices {
             var song = Song()
-            for k in roles.indices { song[roles[k]] = BandData(eq:refs[k][i],db:db[k][i]) }
+            for k in roles.indices {
+                var data = BandData(eq:refs[k][i],db:db[k][i])
+                if let info = details, k < info.count, i < info[k].count {
+                    let row = info[k][i]
+                    data.lower = row.lower
+                    data.upper = row.upper
+                    data.width = row.width
+                    data.crest = row.crest
+                }
+                song[roles[k]] = data
+            }
             library.songs[String(i)] = song
         }
         return library
@@ -115,6 +176,9 @@ func selfTest() throws {
     for role in ["master","bass","drums","vocals","other"] {
         song[role] = BandData(eq:Array(repeating:0,count:14),db:-10)
     }
+    precondition(youtubeTrack("https://music.youtube.com/watch?v=abcdefghijk&list=123") == "abcdefghijk")
+    precondition(youtubeTrack("https://www.youtube.com/watch?list=test&v=abcdefghijk") == "abcdefghijk")
+    precondition(youtubeTrack("https://other.example/watch?v=abcdefghijk") == nil)
     let profile = SavedProfile(refs:Array(repeating:[Array(repeating:0.0,count:14)],count:5), levels:Array(repeating:[-10.0],count:4),masters:[-10.0])
     let converted = try profile.convert()
     precondition(converted.songs["0"] == song)
@@ -138,6 +202,9 @@ func selfTest() throws {
     @Published var title = ""
     @Published var captureName = ""
     @Published var playlist = true
+    @Published var browser = "Safari"
+    private var autoName:String?
+    private let watch = BrowserWatch()
     @Published var recording = false
     @Published var indicator = ""
     private var capture: SystemCapture?
@@ -170,7 +237,10 @@ func selfTest() throws {
         let token = UUID()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("BA-Capture-"+token.uuidString)
         let title = captureName.trimmingCharacters(in:.whitespacesAndNewlines)
-        let recorder = SystemCapture(SegmentWriter(dir,title.isEmpty ? "Capture "+Date().formatted(date:.numeric,time:.shortened) : title,playlist))
+        let base = title.isEmpty ? "Capture "+Date().formatted(date:.numeric,time:.shortened) : title
+        autoName = playlist ? base : nil
+        let recorder = SystemCapture(SegmentWriter(dir,base,playlist))
+        watch.configure(playlist ? browser : "Gaps only")
         busy = true
         message = "Requesting system audio access. Allow BA Reference Manager in macOS Privacy & Security."
         Task {
@@ -178,6 +248,8 @@ func selfTest() throws {
                 try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
                 captureDir = dir
                 UserDefaults.standard.set(token.uuidString,forKey:"pendingCapture")
+                recorder.updateVideo(watch.current())
+                if cancelStart {throw CancellationError()}
                 try await recorder.start()
                 if cancelStart {
                     _ = await recorder.stop()
@@ -206,7 +278,12 @@ func selfTest() throws {
     func tick(){
         guard let recorder = capture, !stopInFlight else {return}
         let (text,done,problem) = recorder.status()
-        indicator = text
+        if playlist {
+            let id = watch.current()
+            recorder.updateVideo(id)
+            indicator = text + (id != nil ? "   ·   YouTube linked" : "   ·   Gaps only")
+            if watch.denied {message = "Automation access denied. Using two-second gaps instead."}
+        } else {indicator = text}
         if done || Date().timeIntervalSince(started)>7200 {stopCapture(discard:false,problem:problem)}
     }
     func stopCapture(discard:Bool,problem:String? = nil){
@@ -347,6 +424,15 @@ func selfTest() throws {
             let output = try store.publish(lib,alias:pick?.title)
             if let p = pick { picks.removeAll{$0.id==p.id};savePicks() }
             refresh(); selected = Set(output);search = ""
+            if dir == captureDir, let base = autoName {
+                do {
+                    let blend = try store.combine(output, "Blend - "+base)
+                    refresh()
+                    let summary = (try? String(contentsOf:dir.appendingPathComponent("progress"),encoding:.utf8)) ?? ""
+                    message = name(blend)+"   ·   "+summary
+                } catch {message = "Individual tracks saved. Could not save blend. "+error.localizedDescription}
+                return
+            }
             message = (try? String(contentsOf:dir.appendingPathComponent("progress"),encoding:.utf8)) ?? "Ready in My references."
         } catch { message = "No measurements saved. Check the files and the first-run internet connection." }
     }
@@ -368,9 +454,17 @@ struct CapturePanel: View {
             } else {
                 HStack {
                     TextField("Song or playlist name",text:$model.captureName)
-                    Toggle("Split playlist at 2 s gaps",isOn:$model.playlist)
+                    Toggle("Auto blend",isOn:$model.playlist)
+                    if model.playlist {
+                        Picker("Track changes",selection:$model.browser){
+                            ForEach(["Safari","Chrome","Gaps only"],id:\.self){Text($0)}
+                        }.frame(width:205)
+                    }
                     Button("Capture System Audio"){model.startCapture()}.buttonStyle(.borderedProminent)
                 }.disabled(model.busy)
+            }
+            if model.playlist && model.browser != "Gaps only" {
+                Text("Keep YouTube in the selected browser’s active tab. Automation checks the tab URL for track changes.").font(.caption)
             }
             Text("All system sound, including notifications. No microphone or video. Only record permitted audio. Temporary recordings are deleted after analysis.").font(.caption).foregroundColor(.secondary)
         }.padding(12).background(Color.secondary.opacity(0.1)).cornerRadius(10)

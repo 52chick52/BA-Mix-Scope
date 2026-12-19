@@ -44,3 +44,21 @@ if __name__ == "__main__" and "--separate" in __import__("sys").argv:
         assert len(data["songs"]) == 2
         assert all(len(row["drums"]["eq"]) == 14 for row in data["songs"].values())
         print("Folder with MP3 plus WAV produced two references after deduplication")
+
+# A dynamic arrangement with quieter bass and a louder, brighter second section.
+rng = np.random.default_rng(17)
+noise = rng.normal(0,0.02,128*N)
+bass = noise + .05*np.sin(np.arange(len(noise))*2*np.pi*100/44100)
+high = noise + .05*np.sin(np.arange(len(noise))*2*np.pi*4000/44100)
+mono = np.concatenate((bass*.25,high))
+ref = measure(np.stack((mono,mono)),44100)
+soft = measure(np.stack((mono,mono))*.1,44100)
+for key in ('eq','lower','upper','width','crest'):
+    np.testing.assert_allclose(soft[key],ref[key],atol=1e-5)
+assert ref['width']==0 and 5 < ref['crest'] < 20
+assert ref['upper'][2]-ref['lower'][2] > 6
+assert ref['upper'][10]-ref['lower'][10] > 6
+assert ref['eq'][10] > ref['eq'][2]
+assert abs(measure(np.stack((noise,-noise)),44100)['width']-100)<.001
+assert abs(measure(tone,44100)['crest']-3.01)<.05
+print("Section variation, loud-passage weighting, gain invariance, crest and stereo width passed")
