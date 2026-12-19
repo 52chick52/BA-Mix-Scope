@@ -1,21 +1,21 @@
-# BA Mix Scope 2.1 for Intel Macs
+# BA Mix Scope 2.2.0 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ![Mix bus after a 20 second test signal](docs/mix-bus.png)
 
-**Updating from 2.0?** Install the package and open your project normally. The AU still appears as **BA Mix Scope 2**. Version 2.1 updates that plugin and BA Reference Manager 2 in place. It keeps the original **BA Mix Scope** separate so older projects can keep using that version. Only instances of the same plugin generation can link.
+**Updating from 2.0 or 2.1?** Quit Logic and install the package. Open your project as usual. Version 2.2.0 updates **BA Mix Scope 2** and **BA Reference Manager 2** in place. The original **BA Mix Scope** stays separate for older projects. Only instances of the same plugin generation can link.
 
-**Keep your presets.** Open saved songs or blends in **My references**. Version 2.1 automatically checks existing Reference Manager measurements, including compatible older profiles, without rewriting your presets. On an instrument, hover over the graph to see the adjustment. Use **More → Calibrate instrument targets on this instance** to compare with the original. New imports use the same checks.
+**Your existing references still work.** Open a song or blend in **My references**. Version 2.2 keeps the instrument corrections, average and range calculation from 2.1. Your stored measurements stay intact. The AU no longer shows agreement or calibration messages. See [how targets are calculated](docs/calibration.md) for details.
 
-**The green line is the average in dB.** Each distinct usable song counts once. The shading shows typical variation. The new checks make EQ advice more conservative in bands where separation is unreliable. Full-mix audio and manual targets get no separation correction. For examples and limits, see [calibration and results](docs/calibration.md).
+**The shaded range guides every EQ decision.** Once you measure 20 seconds, green **IN** means your band is inside the shading or exactly on its edge. Amber **CUT** means above the shading. Amber **BOOST** means below it. Adjust **Extra range** to widen or narrow the shading and see the advice update.
 
 ## Start with one song
 
-1. Quit Logic, unzip the [BA-Mix-Scope-2-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50486887269/artifacts/17309601273) and open **BA Mix Scope 2.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [BA-Mix-Scope-2-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50497520690/artifacts/17313582315) and open **BA Mix Scope 2.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope 2** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
-4. Wait for the loaded count. The first run downloads the local separation engine and four specialist models (about 321 MiB for the weights, plus the runtime). This takes four passes. Allow extra time on Intel Macs. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
+4. Wait for the song or blend name to appear above the graph. The first run downloads the local separation engine and four specialist models (about 321 MiB for the weights, plus the runtime). This takes four passes. Allow extra time on Intel Macs. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
 5. On your drum group, insert BA Mix Scope 2 **after** your usual EQ and choose **Drums**. The green curve now represents the estimated drum part of the reference. Press **Measure** and play a comparable passage. Amber shows your live drums. A positive number below a frequency means the measured drums have more energy in that band than the target after level matching. Make small moves in your own EQ and watch the amber line respond.
 6. Repeat for **Bass**, **Guitars / other** and **Vocals**. You only load the song once. Demucs groups guitars, keys and other accompaniment together. Separation is an estimate, especially with dense or heavily mastered records.
 
@@ -25,21 +25,25 @@ A meter for comparing your buses with the instruments in recorded music. At 0 dB
 2. The **Mix EQ** panel shows up to three proposed bell filters using frequency, gain and Q. It compares against the original full mix. The separate Balance table below needs linked instrument groups.
 3. Try one move in your own EQ and click **Measure again** on the same passage. Adjusting other buses will also change Stereo Out. Finish those first. Hover over a **?** for help.
 
-## Read agreement
+## Read your 20-second results
 
 ![Drum target with a hovered frequency](docs/drums.png)
 
-The screenshots show generated test data in a local JUCE host. The marks under the graph compare whole-song tonal shapes for the selected role, independent of the **Extra range** setting.
+The screenshots show generated test data in a local JUCE host. Hover over the graph or a band to see the frequency, both range limits and your measured difference. Instrument buses show the numbers under **Band levels**. On the Mix bus, look directly beneath the graph. The green line is the average of the usable references for your selected role. Each of the 14 band readings shows your held measurement minus that centre in dB. The status uses the shaded range, including both edges. With a blend loaded, each band is compared once with the combined range.
 
-| Mark | Meaning |
-| --- | --- |
-| Teal | At least 75% of usable targets are within 2 dB of the average in this band. |
-| Amber | More variation. No automatic suggestion will be centred here. Nearby filters can still affect it. |
-| Grey | Fewer than two targets. You can compare with one song, but there is no agreement estimate. |
+| Band label | What it means | What to try |
+| --- | --- | --- |
+| Green **IN** | Your reading falls within the shaded range. | Leave that band alone. |
+| Amber **CUT** | Your reading is above the top edge. | Try reducing that frequency in your own EQ. |
+| Amber **BOOST** | Your reading is below the bottom edge. | Try raising that frequency in your own EQ. |
 
-Hover to see the exact frequency under the cursor and the agreement count at the nearest measured band. **Agreement measures similarity between targets.** It cannot guarantee that a separated instrument is correct. Adding your own measurement under More gives it a vote too. During audio import, identical full-mix curves count once.
+For example, if the shaded range at **160 Hz** runs from **−3 to +3 dB**, a reading of **+3 dB** is green. A reading of **+4 dB** is amber **CUT**. You are 1 dB above the range. The suggested filter gain may differ slightly from that 1 dB because a bell also affects neighbouring frequencies.
 
-**Demucs FT** indicates the four specialists of HTDemucs fine-tuned for drums, bass, other and vocals. When unavailable the helper can use standard HTDemucs and report the fallback. Standard and older profiles show **Standard / legacy**. Separation happens offline on the Mac. New profiles flag stems over 18 dB below the complete song as weak. Those stems are excluded from that role’s targets. Balance uses songs with usable levels for all participating buses. This precaution can exclude intentionally quiet instruments. Overlapping parts can still be confused. Do not use the reported levels as a reconstruction of the original faders.
+Every band outside the shading gets a direction. **Mix EQ** or **Bus EQ** shows up to three bell filters to try at a time. One bell can affect several bands. Start with one move and remeasure the same passage before deciding on the next one.
+
+## How instrument targets are selected
+
+**Demucs FT** uses four HTDemucs specialists fine-tuned for drums, bass, other and vocals. When unavailable the helper can use standard HTDemucs and report the fallback. Separation happens offline on the Mac. New profiles flag stems over 18 dB below the complete song as weak. Those stems are excluded from that role’s targets. Balance uses songs with usable levels for all participating buses. This precaution can exclude intentionally quiet instruments. Overlapping parts can still be confused. Do not use the reported levels as a reconstruction of the original faders.
 
 ## Capture playback outside Logic
 
@@ -68,13 +72,15 @@ Open **BA Reference Manager 2** in Applications. You can also launch it from **M
 
 ## Flat target
 
-With a target selected, tick **Flat target**. The reference average at each frequency becomes zero. The shading includes variation within new recordings and the Extra range allowance. Older profiles only have whole-song targets. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
+With a target selected, tick **Flat target**. The reference average at each frequency becomes zero. The shading includes variation within new recordings and the Extra range allowance. Profiles without section data use whole-song targets. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
 
 ## Blends and EQ guidance
 
-Each import replaces the shared selection. Select the whole set at once. Each distinct usable song has one vote per band. The centre is the arithmetic mean of the level-matched curves in dB. Within a song louder passages carry more weight. The shading includes the 10th to 90th percentile of level-matched tonal shapes across overlapping eight-second passages, excluding near silence. Across songs it uses the lower quartile of low edges and upper quartile of high edges plus Extra range. A quieter verse widens the range if its tonal balance differs. A simple volume change leaves the shape alone. The 14 numbers on an instrument instance show the completed 20-second average minus the reference average, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ.
+Each import replaces the shared selection. Select the whole set at once. Each distinct usable song has one vote per band. The centre is the arithmetic mean of the level-matched curves in dB. Within a song louder passages carry more weight. The shading includes the 10th to 90th percentile of level-matched tonal shapes across overlapping eight-second passages, excluding near silence. Across songs it uses the lower quartile of low edges and upper quartile of high edges plus Extra range. A quieter verse widens the range if its tonal balance differs. A simple volume change leaves the shape alone. Adding a completed measurement as a target under **More** gives that measurement a vote too.
 
-The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. Each move is limited to ±2 dB for Mix EQ or ±4 dB for Bus EQ. The centre frequency must also be within 35 dB of the strongest measured band in both the reference and the bus. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
+The plugin estimates how up to three bell filters will work together to bring your average inside the shaded range. Every band outside that range is eligible, including quiet bands and bands where the songs vary widely. Each move is limited to ±2 dB for Mix EQ or ±4 dB for Bus EQ. Very quiet bands have a lower priority and a ±1 dB limit. A positive suggested gain means boost and a negative gain means cut. Listen especially carefully to moves in sparse or faint parts of a separated instrument. In a narrow range even a separation error can trigger advice. You can widen **Extra range** and watch the results change without playing the passage again.
+
+Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
 
 ## Get a reliable drum reading
 
@@ -84,9 +90,9 @@ The EQ calculation estimates the combined response of up to three bell filters a
 | Orange | Your drum bus right now. Untick **Live** to hide this moving curve. |
 | Blue | Your measured drum bus, held after 20 seconds of active audio. |
 
-1. Put your EQ before BA Mix Scope on the drum bus. Pick **Drums** and check that the Agreement row shows at least one usable target.
+1. Put your EQ before BA Mix Scope on the drum bus. Pick **Drums** and check that the green reference line is visible.
 2. Loop a representative chorus. Click **Measure** below the graph and keep this window open while the music plays. The bar tracks analysed audio, so silence or slow screen updates can lengthen the wait. **Restart** discards a partial pass.
-3. At **Complete / EQ held**, compare blue with green. The 14 numbers and EQ suggestions stay fixed during playback. For example, +3 dB under 100 Hz means your average is 3 dB above the target there. A suggested EQ gain of −2 dB means try cutting 2 dB. Differences and suggested moves can differ because the shaded range allows variation and EQ bands interact.
+3. When the measurement finishes, compare the blue curve with the shaded range. The 14 numbers and EQ suggestions stay fixed during playback. For example, +3 dB under 100 Hz means your average is 3 dB above the target there. A suggested EQ gain of −2 dB means try cutting 2 dB. Differences and suggested moves can differ because the shaded range allows variation and EQ bands interact.
 4. Make one or two small adjustments in your EQ. The orange line follows what you do. Hover over it for frequency. Click **Measure again** and replay the same passage. Changing the reference or tolerance can recalculate the suggestions against the same measured audio. Changing the instrument role, sample rate or restoring project state clears the reading.
 
 **More → Save library** stores all five sets of targets as JSON. **More → Load library** opens these measurements without reprocessing songs. Bus trims stay with the instrument instance in your project and are excluded from reference libraries. **More → Add 20 s average as a target** adds the completed blue curve to your references for that role. Leave this alone when comparing with a commercial reference. **More → Clear targets for this role** clears that role across linked instances.
@@ -95,7 +101,7 @@ The EQ calculation estimates the combined response of up to three bell filters a
 
 Play at least two linked instrument groups together with a separated reference loaded. The mix-bus table compares each active group's RMS level to the mean level in dB of the active groups. Each song uses the same group selection before blending. This removes differences in overall volume between songs. Changing Stereo Out gain does not enter this calculation. If a group drops out, the comparison set can change. Compare similar sections with the same instruments playing.
 
-For example, if drums are 6 dB louder than bass in your track but just 2 dB louder in the reference, the two rows read drums 2 dB high and bass 2 dB low. You could trim drums down 2 dB and raise bass 2 dB. Recheck after a few seconds. Treat these as guides, especially for very quiet stems.
+For example, suppose the drums are 6 dB louder than the bass in your track and 2 dB louder in the reference. The rows show drums 2 dB high and bass 2 dB low. You could trim drums down 2 dB and raise bass 2 dB. Recheck after a few seconds. Treat these as guides, especially for very quiet stems.
 
 ### Use the built-in faders
 
@@ -111,11 +117,11 @@ Use one active project and mix-bus instance at a time. Sharing is process-wide. 
 
 ## Verification
 
-The SHA-256 checksum of the unpacked 2.1.0 installer from this build is `64348aefdaf45b5ea676cd6c21409db7fd0d5a59d4a0e31e8e08ed2e459b7997`.
+The SHA-256 checksum of the unpacked 2.2.0 installer from this build is `c80f9741e2e88ba92ba80a433f62e02414f12450cff24aa9cbe7681a3277ba76`.
 
-The Intel macOS workflow compiles the AU, checks a mixed-generation Manager blend and a saved 2.0 processor state, verifies the installer manifest and new AU identity, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50486887269) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
+The Intel macOS workflow compiles the AU, checks a mixed-generation Manager blend and a saved 2.0 processor state, verifies the installer manifest and AU identity, checks the 160 Hz blend example, architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50497520690) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
 
-## Reading the new comparisons
+## Read width and dynamics
 
 Only references missing the width or peak data need reanalysis for these two comparisons. After Measure finishes, **Stereo width** shows the percentage of energy in the stereo difference signal. Mono reads zero. Check a wide mix in mono before adding width. **Peak / RMS** averages how far peaks rise above the average level in short windows, weighted by energy. Higher readings can reflect stronger drum hits, sparser playing or less limiting. They cannot reveal a compressor setting. Compare similar parts of songs and audition small changes.
 
@@ -123,5 +129,5 @@ The automated EQ test applies known bell boosts and cuts to generated tones and 
 
 ### Repeatable tests
 
-- [2.1 calibration results](docs/calibration.md) include frequency-level measurements, EQ tests and limitations. The [2.0 separation check](docs/accuracy.md) describes the earlier ten-song study.
-- The editor test under `tests` generates the example screenshots. It runs the actual processor with simulated stereo playback at 44.1, 48 and 96 kHz. It exercises the Measure controls, EQ limits, agreement, queue, silence, recall, invalid imports, weak sources and duplicate trims. To build it separately with JUCE 8.0.6, configure the `tests` folder in CMake with `JUCE_ROOT` pointing to the JUCE source directory. Build and run the ScopeTest target. This is optional developer tooling.
+- [Reference and EQ tests](docs/calibration.md) include frequency measurements, an EQ comparison between 2.1 and 2.2, and limitations. The [2.0 separation check](docs/accuracy.md) describes the earlier ten-song study.
+- The editor test under `tests` generates the example screenshots. It runs the actual processor with simulated stereo playback at 44.1, 48 and 96 kHz. It exercises the Measure controls, EQ limits, band status, queue, silence, recall, invalid imports, weak sources and duplicate trims. To build it separately with JUCE 8.0.6, configure the `tests` folder in CMake with `JUCE_ROOT` pointing to the JUCE source directory. Build and run the ScopeTest target. This is optional developer tooling.
