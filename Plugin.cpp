@@ -1,5 +1,6 @@
 #include "Agreement.h"
 #include "Balance.h"
+#include "Calibration.h"
 #include "Character.h"
 #include "Fit.h"
 #include "Measurement.h"
@@ -71,7 +72,7 @@ public:
   String referenceName;
   CharacterStats stats;
   float margin = 1;
-  bool send = false, flat = false;
+  bool send = false, flat = false, calibrated = true;
 
   int seen = 0, version = 0;
   std::vector<float> masters;
@@ -138,9 +139,41 @@ public:
   }
   balance::Levels usableLevels;
   int levelVersion = -1;
+  // Original Manager measurements contain aligned stem/master levels. Only
+  // those legacy rows can safely be inferred to have used standard HTDemucs.
+  bool aligned(int group, int song) const {
+    return group >= 0 && group < 4 && song >= 0 && song < int(masters.size()) &&
+           levels[group].size() == masters.size() &&
+           std::isfinite(masters[song]) && std::isfinite(levels[group][song]);
+  }
+  int engineFor(int group, int song) const {
+    if (group < 0 || group >= 4 || song < 0)
+      return -1;
+    auto method =
+        song < details[group].size()
+            ? details[group][song].getProperty("engine", "").toString()
+            : String();
+    if (method == "htdemucs_ft")
+      return 1;
+    if (method == "htdemucs")
+      return 0;
+    if (method.isEmpty() && aligned(group, song))
+      return 0;
+    return -1;
+  }
   bool weak(int group, int song) const {
-    return group < 4 && song < details[group].size() &&
-           bool(details[group][song].getProperty("weak", false));
+    if (group < 0 || group >= 4 || song < 0)
+      return false;
+    if (song < details[group].size() &&
+        bool(details[group][song].getProperty("weak", false)))
+      return true;
+    return aligned(group, song) && levels[group][song] < masters[song] - 18.f;
+  }
+  void setCalibrated(bool enabled) {
+    const ScopedLock lock(stateLock);
+    calibrated = enabled;
+    ++version;
+    notifySettings();
   }
   struct Row {
     float live = NAN, target = NAN;
@@ -373,6 +406,7 @@ public:
     o->setProperty("role", role);
     o->setProperty("referenceName", referenceName);
     o->setProperty("margin", margin);
+    o->setProperty("calibrated", calibrated);
     o->setProperty("send", send);
     o->setProperty("flat", flat);
     o->setProperty("showLive", showLive);
@@ -450,6 +484,7 @@ public:
     if (!v.isObject())
       return;
     role = jlimit(0, 4, int(v.getProperty("role", 0)));
+    calibrated = bool(v.getProperty("calibrated", true));
     send = bool(v.getProperty("send", false));
     flat = bool(v.getProperty("flat", false));
     showLive = bool(v.getProperty("showLive", true));

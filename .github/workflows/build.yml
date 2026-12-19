@@ -28,6 +28,11 @@ jobs:
         run: CMAKE_BUILD_PARALLEL_LEVEL=3 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
       - name: Build
         run: cmake --build build --config Release --target BAMixScope_AU --parallel 3
+      - name: Check Manager to processor calibration and old project state
+        run: |
+          cmake --build build --config Release --target ScopeCheck --parallel 3
+          "staging/Applications/BA Reference Manager 2.app/Contents/MacOS/Manager" --test "$RUNNER_TEMP/blend.json"
+          ./build/ScopeCheck "$RUNNER_TEMP/blend.json"
       - name: Package
         run: |
           COMPONENT="$(find build -type d -name 'BA Mix Scope 2.component' -print -quit)"
@@ -54,7 +59,7 @@ jobs:
               bundle["BundleIsRelocatable"] = False
           path.write_bytes(plistlib.dumps(bundles))
           PYTHON
-          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope2 --version 2.0.0 --install-location / "BA Mix Scope 2.pkg"
+          pkgbuild --root staging --component-plist components.plist --identifier com.badactress.mixscope2 --version 2.1.0 --install-location / "BA Mix Scope 2.pkg"
       - name: Check installer paths and distinct Audio Unit identity
         run: |
           pkgutil --payload-files "BA Mix Scope 2.pkg" > payload.txt

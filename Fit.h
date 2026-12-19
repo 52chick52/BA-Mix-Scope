@@ -21,10 +21,17 @@ inline float response(double f, double centre, double q, double gain,
   return n ? float(10 * std::log10(total / n)) : 0.f;
 }
 using Spectrum = std::array<float, 14>;
+inline float bassOffset(const Spectrum &curve) {
+  float offset = 0;
+  for (int b = 0; b < 5; ++b)
+    offset += curve[b] / 5;
+  return offset;
+}
 inline std::vector<Move> fit(const Spectrum &hz, const Spectrum &live,
                              const Spectrum &low, const Spectrum &high,
                              double rate, float maxMove = 4,
-                             const std::array<bool, 14> *allowed = nullptr) {
+                             const std::array<bool, 14> *allowed = nullptr,
+                             bool bassAnchor = false) {
   std::vector<Move> moves;
   Spectrum current = live;
   float peak = *std::max_element(live.begin(), live.end());
@@ -62,7 +69,10 @@ inline std::vector<Move> fit(const Spectrum &hz, const Spectrum &live,
           for (int k = 0; k < 14; k++) {
             float delta = response(hz[k], hz[b], q, gain, rate);
             result[k] += delta;
-            if (k >= 3 && k <= 10)
+            if (bassAnchor) {
+              if (k < 5)
+                offset += delta / 5;
+            } else if (k >= 3 && k <= 10)
               offset += delta / 8;
           }
           for (auto &x : result)

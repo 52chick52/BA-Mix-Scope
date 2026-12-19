@@ -151,11 +151,18 @@ struct Store {
     }
     func combine(_ files:[URL],_ title:String) throws -> URL {
         var result = Library(songs:[:],titles:[:])
+        var seen = [[Float]:String]()
         for file in files {
             let lib = try read(file)
             for k in lib.songs.keys.sorted() {
-                guard let song = lib.songs[k], !result.songs.values.contains(song) else { continue }
-                let id = String(result.songs.count)
+                guard let song = lib.songs[k], let master = song["master"] else {continue}
+                let key = master.eq.map {Float($0)}
+                // Align with the AU's per-song vote. Prefer a specialist
+                // reanalysis when a legacy profile describes the same mix.
+                let id = seen[key] ?? String(result.songs.count)
+                if let current = result.songs[id],
+                    current["drums"]?.engine == "htdemucs_ft" || song["drums"]?.engine != "htdemucs_ft" {continue}
+                seen[key] = id
                 result.songs[id] = song
                 result.titles?[id] = lib.titles?[k] ?? name(file)
             }
@@ -170,7 +177,7 @@ struct Store {
         }
     }
 }
-func selfTest() throws {
+func selfTest(export:URL? = nil) throws {
     let store = Store(root:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
     try store.setup()
     defer { try? FileManager.default.removeItem(at:store.root) }
@@ -201,6 +208,22 @@ func selfTest() throws {
     precondition(result.songs.values.allSatisfy {
         $0["drums"]?.engine == "htdemucs_ft" && $0["drums"]?.weak == true
     })
+    // A mixed legacy/FT blend will be opened by the actual AU processor in CI.
+    var legacy = Song()
+    for role in ["drums","bass","other","vocals","master"] {
+        legacy[role] = BandData(eq:[4.0]+Array(repeating:0.0,count:13),db:-12)
+    }
+    var ft = a
+    ft["drums"]?.weak = false
+    var duplicate = legacy
+    duplicate["master"] = ft["master"]
+    let mixedFiles = try store.publish(Library(songs:["0":duplicate,"1":ft,"2":legacy]))
+    let mixedURL = try store.combine(mixedFiles,"Mixed")
+    let mixed = try store.read(mixedURL)
+    precondition(mixed.songs.count==2 && mixed.songs.values.contains(ft) && mixed.songs.values.contains(legacy))
+    if let output = export {
+        try FileManager.default.copyItem(at:mixedURL,to:output)
+    }
     print("Manager passed engine metadata, link parsing, library publication, duplicate and blend checks")
 }
 
@@ -519,7 +542,7 @@ struct Content: View {
                 Spacer()
                 Button("Import profiles…"){model.importProfiles()}
                 Button("Add audio or folder…"){model.analyse()}.disabled(model.busy).buttonStyle(.borderedProminent)
-                HelpTip("Choose audio for fresh analysis on this Mac, or import a saved set of five targets. Existing profiles keep their original measurements.")
+                HelpTip("Choose audio for fresh analysis on this Mac, or import a saved set of five targets. Mix Scope 2 checks and calibrates supported targets when loaded. Saved measurements stay unchanged.")
             }
             HStack{
                 Link("YouTube Music",destination:URL(string:"https://music.youtube.com/")!)
@@ -533,7 +556,7 @@ struct Content: View {
             CapturePanel(model:model)
             HStack {
                 Label("Library",systemImage:"music.note.list").font(.headline)
-                HelpTip("Open My references in BA Mix Scope 2 to load a song or blend. Older profiles can be added here. Analyse the original recordings again to update their instrument targets.")
+                HelpTip("Open My references in BA Mix Scope 2 to load a song or blend. Older profiles can be added here. Both older Manager and specialist profiles get automatic checks in the plugin. Only a new separation needs the original audio.")
                 Spacer()
                 TextField("Search titles and blends",text:$model.search).textFieldStyle(.roundedBorder).frame(width:280)
             }
@@ -574,7 +597,8 @@ struct Content: View {
     @StateObject private var model = Model()
     init(){
         if CommandLine.arguments.contains("--test") {
-            try! selfTest()
+            let path = CommandLine.arguments.count==3 ? URL(fileURLWithPath:CommandLine.arguments[2]) : nil
+            try! selfTest(export:path)
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try! captureTest(dir)
             try! FileManager.default.removeItem(at:dir)

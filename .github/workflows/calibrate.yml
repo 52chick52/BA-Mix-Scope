@@ -1,11 +1,12 @@
 name: Measure reference errors
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/calibrate.yml'
-      - 'measure_calibration.py'
+    inputs:
+      method:
+        description: Separation model
+        type: choice
+        required: true
+        options: [htdemucs_ft, htdemucs]
 permissions:
   contents: read
 jobs:
@@ -32,4 +33,12 @@ jobs:
           curl --retry 3 -fsSL https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip -o sample.zip
           echo '365f66acffc57282e474a4c24b32afec3678258c50b8d45646ac849b0a287df3  sample.zip' | sha256sum -c -
       - name: Compare estimates with recorded stems
-        run: python measure_calibration.py sample.zip ${{ matrix.part }} 6 htdemucs
+        env:
+          METHOD: ${{ inputs.method }}
+        run: |
+          python measure_calibration.py sample.zip ${{ matrix.part }} 6 "$METHOD" | tee output.txt
+          sed -n 's/^AUDIT //p' output.txt > results.jsonl
+      - uses: actions/upload-artifact@v6
+        with:
+          name: errors-${{ inputs.method }}-${{ matrix.part }}
+          path: results.jsonl

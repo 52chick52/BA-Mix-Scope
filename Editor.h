@@ -20,7 +20,19 @@ class Editor : public AudioProcessorEditor, private Timer {
   }
   ComboBox roles;
   TextButton folder{"Folder"}, library{"Load library"};
-  Curve lo{}, hi{}, mid{};
+  Curve lo{}, hi{}, mid{}, adjustment{};
+  std::array<int, B> guard{};
+  int checked = 0;
+  bool bassAnchor() const { return p.role == 1 && checked > 0; }
+  Curve comparison(bool held = false) {
+    auto c = p.live(held);
+    if (bassAnchor()) {
+      auto offset = balance::bassOffset(c);
+      for (auto &v : c)
+        v -= offset;
+    }
+    return c;
+  }
   float targetWidth = NAN, targetCrest = NAN;
   int cached = -1, which = -1, lastFrame = -1;
   float padding = -1;
@@ -115,6 +127,11 @@ class Editor : public AudioProcessorEditor, private Timer {
   }
 
 public:
+  Curve targetCurve() {
+    const ScopedLock lock(p.stateLock);
+    prepare();
+    return mid;
+  }
   const auto &suggestedMoves() {
     const ScopedLock lock(p.stateLock);
     prepare();
@@ -134,6 +151,9 @@ public:
       menu.addSeparator();
       menu.addItem(3, "Add 20 s average as a target", p.reading.done());
       menu.addItem(4, "Clear targets for this role");
+      menu.addSeparator();
+      menu.addItem(5, "Calibrate instrument targets on this instance",
+                   p.role < 4, p.calibrated);
       menu.showMenuAsync(PopupMenu::Options{}.withTargetComponent(&options),
                          [safe = Component::SafePointer<Editor>(this)](int id) {
                            if (!safe)
@@ -146,6 +166,10 @@ public:
                              safe->capture.onClick();
                            if (id == 4)
                              safe->clear.onClick();
+                           if (id == 5) {
+                             safe->p.setCalibrated(!safe->p.calibrated);
+                             safe->repaint();
+                           }
                          });
     };
     restart.setColour(TextButton::buttonColourId, ui::mint);
@@ -236,6 +260,7 @@ public:
             obj->removeProperty("showLive");
             obj->removeProperty("trimDb");
             obj->removeProperty("margin");
+            obj->removeProperty("calibrated");
             bool ok = fc.getResult().replaceWithText(JSON::toString(root));
             safe->notice(ok ? "Saved library" : "Save failed",
                          dontSendNotification);
@@ -422,11 +447,26 @@ public:
           notice("Incomplete song. Existing targets kept.");
           return;
         }
-        // Copying a file or selecting the same recording twice must not add
-        // votes.
-        if (std::find(incoming[4].begin(), incoming[4].end(), row[4]) !=
-            incoming[4].end())
+        // An old profile and its reanalysis should contribute one vote.
+        // Keep all five roles together, preferring specialist measurements.
+        auto duplicate =
+            std::find(incoming[4].begin(), incoming[4].end(), row[4]);
+        if (duplicate != incoming[4].end()) {
+          int idx = int(duplicate - incoming[4].begin());
+          if (meta[0][idx].getProperty("engine", "").toString() ==
+                  "htdemucs_ft" ||
+              song.value.getProperty("drums", var())
+                      .getProperty("engine", "")
+                      .toString() != "htdemucs_ft")
+            continue;
+          for (int k = 0; k < 5; ++k) {
+            auto part = song.value.getProperty(names[k], var());
+            incoming[k][idx] = row[k];
+            meta[k].set(idx, part);
+            (k == 4 ? masterDb : lv[k])[idx] = float(part.getProperty("db", 0));
+          }
           continue;
+        }
         for (int k = 0; k < 5; k++) {
           auto part = song.value.getProperty(names[k], var());
           incoming[k].push_back(row[k]);
@@ -553,13 +593,15 @@ public:
         "Songs and Folder prepare audio offline. More saves or loads a "
         "library, adds a measurement or clears one role.");
     help[2].setup(*this, 285, 72,
-                  "Green is the median target and shading is the typical "
+                  "Green is the average in dB of the usable songs. Shading "
+                  "shows the typical "
                   "range. Orange follows playback. Blue holds your completed "
                   "reading. Flat target displays differences from green. Hover "
-                  "on the plot for the frequency.");
+                  "for frequency and calibration. Use More to compare with the "
+                  "original.");
     help[3].setup(*this, 137, 322,
                   "Agreement compares whole-song targets. Teal marks bands "
-                  "where at least 75% are within 2 dB of the median. Amber "
+                  "where at least 75% are within 2 dB of the average. Amber "
                   "means wider variation. Grey means fewer than two targets. "
                   "Agreement cannot prove a separation is right.");
     help[4].setup(
@@ -595,7 +637,8 @@ public:
     load.setTooltip("Choose one or more songs to separate and blend.");
     folder.setTooltip(
         "Analyse the supported audio files in a folder and its subfolders.");
-    options.setTooltip("Load, save, capture or clear targets.");
+    options.setTooltip("Load, save, capture or clear targets. Toggle "
+                       "instrument calibration here.");
     flat.setTooltip("Align the target with 0 dB to see the differences.");
     liveSwitch.setTooltip("Show or hide the orange live trace.");
     restart.setTooltip("Start a fresh 20 second reading for this role.");

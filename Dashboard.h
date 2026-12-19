@@ -10,7 +10,10 @@ inline void Editor::prepare() {
     padding = p.margin;
     lastFrame = -1;
     recommendations.clear();
-    usable = matching = 0;
+    usable = matching = checked = 0;
+    adjustment = {};
+    guard = {};
+    std::vector<int> engines;
     allowed = {};
     agreement = {};
     mid = {};
@@ -23,6 +26,10 @@ inline void Editor::prepare() {
       if (p.weak(p.role, k))
         continue;
       ids.push_back(k);
+      auto engine = p.engineFor(p.role, k);
+      engines.push_back(engine);
+      if (engine >= 0 && p.calibrated)
+        ++checked;
       if (k >= meta.size())
         continue;
       auto info = meta[k];
@@ -48,38 +55,63 @@ inline void Editor::prepare() {
     if (usable)
       for (int b = 0; b < B; ++b) {
         std::vector<float> a, lows, highs;
-        for (int k : ids) {
-          float v = refs[k][b];
+        double sum = 0;
+        int risk = 0;
+        for (int index = 0; index < usable; ++index) {
+          int k = ids[index], engine = engines[index];
+          float delta = 0;
+          if (engine >= 0 && p.calibrated) {
+            auto &entry = calibration::profiles[engine][p.role];
+            delta = entry.delta[b];
+            risk = jmax(risk, entry.guard[b]);
+          }
+          adjustment[b] += delta / usable;
+          if (bassAnchor())
+            delta -= balance::bassOffset(refs[k]);
+          float v = refs[k][b] + delta;
+          sum += v;
           a.push_back(v);
           auto edge = [&](const char *key) {
             if (k >= meta.size())
               return v;
             auto row = meta[k].getProperty(key, var());
             return row.isArray() && row.size() == B && number(row[b])
-                       ? float(row[b])
+                       ? float(row[b]) + delta
                        : v;
           };
           lows.push_back(jmin(v, edge("lower")));
           highs.push_back(jmax(v, edge("upper")));
         }
-        lo[b] = quant(lows, .25f) - padding;
-        hi[b] = quant(highs, .75f) + padding;
-        mid[b] = quant(a, .5f);
+        // Every distinct usable song contributes equally in dB. Very skewed
+        // blends still need to enclose their mean in the displayed range.
+        mid[b] = float(sum / usable);
+        lo[b] = jmin(mid[b], quant(lows, .25f)) - padding;
+        hi[b] = jmax(mid[b], quant(highs, .75f)) + padding;
+        guard[b] = risk;
         agreement[b] = balance::agreement(a, mid[b]);
         matching += agreement[b].close();
       }
   }
   if (p.reading.done() && lastFrame < 0) {
     lastFrame = p.frames;
-    auto x = p.live(true);
+    auto x = comparison(true);
     float floor = *std::max_element(x.begin(), x.end()) - 35.f;
     float refFloor = *std::max_element(mid.begin(), mid.end()) - 35.f;
-    for (int b = 0; b < B; ++b)
-      allowed[b] =
-          agreement[b].allowMove() && x[b] >= floor && mid[b] >= refFloor;
+    Curve eqLo = lo, eqHi = hi;
+    for (int b = 0; b < B; ++b) {
+      allowed[b] = guard[b] < 2 && agreement[b].allowMove() && x[b] >= floor &&
+                   mid[b] >= refFloor;
+      // Increase the threshold for proposing a move, never the reference
+      // shading.
+      if (guard[b] == 1) {
+        eqLo[b] -= .75f;
+        eqHi[b] += .75f;
+      }
+    }
     if (usable)
       recommendations =
-          balance::fit(hz, x, lo, hi, p.sr, p.role == 4 ? 2.f : 4.f, &allowed);
+          balance::fit(hz, x, eqLo, eqHi, p.sr, p.role == 4 ? 2.f : 4.f,
+                       &allowed, bassAnchor());
   }
 }
 
@@ -93,7 +125,7 @@ inline void Editor::paint(Graphics &g) {
   auto &reading = p.reading;
   bool done = reading.done();
   bool relative = p.flat && usable;
-  auto held = p.live(true);
+  auto held = comparison(true);
   auto total = int(p.refs[p.role].size());
   auto skipped = total - usable;
   auto signedDb = [](float d, int n = 1) {
@@ -179,7 +211,7 @@ inline void Editor::paint(Graphics &g) {
   if (usable)
     line(mid, mint, 2);
   if (p.showLive && p.frames)
-    line(p.live(), amber.withAlpha(done ? .65f : 1.f), 1.7f);
+    line(comparison(), amber.withAlpha(done ? .65f : 1.f), 1.7f);
   if (done)
     line(held, blue, 2.5f);
   if (!usable && !p.frames) {
@@ -207,7 +239,14 @@ inline void Editor::paint(Graphics &g) {
       detail = freq(hz[nearest]) + " Hz    " + String(agreement[nearest].near) +
                " of " + String(usable) + " within 2 dB";
     int x = jlimit(66, 633, cursorX - 110);
-    box(g, x, 112, 220, 47, ink, 7);
+    box(g, x, 112, 220, checked ? 68 : 47, ink, 7);
+    if (checked) {
+      String cue = guard[nearest] == 2   ? "EQ withheld"
+                   : guard[nearest] == 1 ? "Cautious EQ"
+                                         : "Standard EQ";
+      text(g, "Cal " + signedDb(adjustment[nearest], 2) + " dB   /   " + cue, x,
+           155, 220, 21, panel, 13, false, centre);
+    }
     text(g, f, x, 114, 220, 21, ground, 14, true, centre);
     text(g, detail, x, 135, 220, 20, panel, 13, false, centre);
   }
@@ -219,6 +258,10 @@ inline void Editor::paint(Graphics &g) {
                               : "Load two or more songs";
   text(g, summary, 166, 318, 308, 27, usable > 1 ? mint : muted, 14, true);
   String note = engineLabel;
+  if (checked)
+    note += "   /   Calibrated";
+  else if (!p.calibrated && !master && usable)
+    note += "   /   Original";
   if (skipped)
     note +=
         (note.isEmpty() ? "" : "   /   ") + String(skipped) + " weak skipped";

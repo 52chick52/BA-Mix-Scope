@@ -1,5 +1,7 @@
 #include "../Plugin.cpp"
+#include "LegacyTest.h"
 #include <iostream>
+#undef check
 #define check(a)                                                               \
   if (!(a)) {                                                                  \
     std::cerr << "failed line " << __LINE__ << std::endl;                      \
@@ -15,8 +17,50 @@ void screenshot(Editor &ed, String name) {
   out.truncate();
   PNGImageFormat().writeImageToStream(image, out);
 }
-int main() {
+int main(int argc, char **argv) {
   ScopedJuceInitialiser_GUI gui;
+  {
+    Scope saved;
+    Editor restored(saved);
+    check(checkLegacy(saved, restored));
+    auto ft = restored.targetCurve();
+    saved.setCalibrated(false);
+    check(restored.targetCurve() == saved.refs[0][0]);
+    saved.setCalibrated(true);
+    check(restored.targetCurve() == ft);
+    for (int b = 0; b < B; ++b)
+      check(std::abs(ft[b] - saved.refs[0][0][b] -
+                     calibration::profiles[1][0].delta[b]) < .0001);
+    saved.role = 1;
+    saved.sync();
+    auto bassTarget = restored.targetCurve();
+    check(std::abs(balance::bassOffset(bassTarget)) < .001f);
+    saved.role = 0;
+    saved.sync();
+    saved.meter.trimDb = -2.5f;
+    if (argc == 2) {
+      restored.importFile(File(String::fromUTF8(argv[1])));
+      check(saved.refs[0].size() == 2 &&
+            saved.engineFor(0, 0) + saved.engineFor(0, 1) == 1);
+      auto corrected = restored.targetCurve();
+      for (int b = 0; b < B; ++b) {
+        float expected =
+            (b == 0 ? 2.f : 0.f) + .5f * (calibration::profiles[0][0].delta[b] +
+                                          calibration::profiles[1][0].delta[b]);
+        check(std::abs(corrected[b] - expected) < .0001);
+      }
+      MemoryBlock state;
+      saved.getStateInformation(state);
+      saved.setStateInformation(state.getData(), int(state.getSize()));
+      check(restored.targetCurve() == corrected);
+      saved.setCalibrated(false);
+      check(restored.targetCurve()[0] == 2.f);
+      check(saved.meter.trimDb.load() == -2.5f);
+      std::cout
+          << "Manager blend calibrated exactly once, original state retained"
+          << std::endl;
+    }
+  }
   Scope mix, drums, bass;
   Editor master(mix), ed(drums);
   drums.role = 0;
@@ -73,6 +117,13 @@ int main() {
     ed.timerCallback();
     master.timerCallback();
     check(mix.refs[4].size() == 5);
+    auto target = master.targetCurve();
+    for (int b = 0; b < B; ++b) {
+      float mean = 0;
+      for (auto &x : mix.refs[4])
+        mean += x[b] / 5;
+      check(std::abs(target[b] - mean) < .0001f);
+    }
     auto start = [&](Editor &e) {
       for (auto *child : e.getChildren())
         if (auto *b = dynamic_cast<TextButton *>(child);
