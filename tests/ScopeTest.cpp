@@ -1,0 +1,199 @@
+#include "../Plugin.cpp"
+#include <iostream>
+#define check(a)                                                               \
+  if (!(a)) {                                                                  \
+    std::cerr << "failed line " << __LINE__ << std::endl;                      \
+    return 1;                                                                  \
+  }
+void screenshot(Editor &ed, String name) {
+  Image image(Image::ARGB, ed.getWidth(), ed.getHeight(), true);
+  Graphics g(image);
+  ed.paintEntireComponent(g, true);
+  FileOutputStream out(
+      File::getCurrentWorkingDirectory().getChildFile(name + ".png"));
+  out.setPosition(0);
+  out.truncate();
+  PNGImageFormat().writeImageToStream(image, out);
+}
+int main() {
+  ScopedJuceInitialiser_GUI gui;
+  Scope mix, drums, bass;
+  Editor master(mix), ed(drums);
+  drums.role = 0;
+  drums.sync();
+  bass.role = 1;
+  bass.sync();
+
+  auto folder = File::getSpecialLocation(File::tempDirectory)
+                    .getChildFile(Uuid().toString());
+  check(folder.createDirectory().wasOk());
+  auto file = folder.getChildFile("Modern Rock.json");
+  DynamicObject::Ptr songs = new DynamicObject;
+  Random rng(421);
+  for (int i = 0; i < 5; ++i) {
+    DynamicObject::Ptr song = new DynamicObject;
+    for (auto role : {"drums", "bass", "other", "vocals", "master"}) {
+      Curve base = {-6, -4, 0, 0, -2, -4, -4, -6, -7, -8, -7, -8, -10, -14};
+      float mean = 0;
+      for (int b = 0; b < B; b++) {
+        base[b] += (b == 3 || b == 7 || b == 13) ? float((i - 2) * 3)
+                                                 : 2 * rng.nextFloat() - 1;
+        if (b >= 3 && b <= 10)
+          mean += base[b] / 8;
+      }
+      Array<var> eq, lo, hi;
+      for (float v : base) {
+        eq.add(v - mean);
+        lo.add(v - mean - 1);
+        hi.add(v - mean + 1);
+      }
+      DynamicObject::Ptr part = new DynamicObject;
+      part->setProperty("eq", eq);
+      part->setProperty("lower", lo);
+      part->setProperty("upper", hi);
+      part->setProperty("width", 17);
+      part->setProperty("crest", 11);
+      part->setProperty("engine", "htdemucs_ft");
+      part->setProperty("weak", false);
+      part->setProperty("db", String(role) == "drums" ? -12 : -18);
+      song->setProperty(role, part.get());
+    }
+    songs->setProperty("s" + String(i), song.get());
+  }
+  DynamicObject::Ptr root = new DynamicObject;
+  root->setProperty("songs", songs.get());
+  check(file.replaceWithText(JSON::toString(root.get())));
+
+  master.importFile(file);
+  MidiBuffer midi;
+  AudioBuffer<float> a(2, N);
+  for (auto sr : {48000, 44100, 96000}) {
+    for (auto *p : {&mix, &drums, &bass})
+      p->prepareToPlay(sr, 128);
+    ed.timerCallback();
+    master.timerCallback();
+    check(mix.refs[4].size() == 5);
+    auto start = [&](Editor &e) {
+      for (auto *child : e.getChildren())
+        if (auto *b = dynamic_cast<TextButton *>(child);
+            b && b->getButtonText().startsWith("Measure")) {
+          b->onClick();
+          return true;
+        }
+      return false;
+    };
+    check(start(master) && start(ed));
+    check(mix.reading.running());
+
+    AudioBuffer<float> signal(2, N);
+    for (int c = 0; c < 2; c++)
+      for (int i = 0; i < N; i++) {
+        float v = 0;
+        for (int b = 0; b < 14; b++)
+          v += std::sin(i * 2 * MathConstants<double>::pi * hz[b] / sr +
+                        .15 * c) *
+               std::pow(10.,
+                        (std::array<float, 14>{-7, -4, -4, -2, -4, -8, -9, -8,
+                                               -9, -5, -10, -15, -18, -21})[b] /
+                            20.);
+        signal.setSample(c, i, v);
+      }
+    auto feed = [&](Scope &s, float value, bool analyse = true) {
+      for (int c = 0; c < 2; c++)
+        a.copyFrom(c, 0, signal.getReadPointer(c), N, value);
+      s.processBlock(a, midi);
+      if (analyse)
+        s.analyse();
+    };
+    feed(mix, 0);
+    check(mix.reading.count == 0);
+    for (int b = 0; b < 4; b++)
+      feed(mix, .09, false);
+    mix.analyse();
+    check(mix.reading.count == 4);
+    for (int i = 0; i < mix.durationFrames(); ++i) {
+      if (i >= 4)
+        feed(mix, .09);
+      feed(drums, .08);
+      feed(bass, .055);
+      if (i == 50 && sr == 48000) {
+        master.timerCallback();
+        screenshot(master, "during2");
+      }
+    }
+    master.timerCallback();
+    ed.timerCallback();
+    check(mix.reading.done() && drums.reading.done());
+
+    check(master.suggestedMoves().size() <= 3);
+    if (sr == 48000) {
+      screenshot(master, "master2");
+      drums.flat = true;
+      ed.timerCallback();
+      screenshot(ed, "drum2");
+      MouseEvent event(Desktop::getInstance().getMainMouseSource(),
+                       {425.f, 200.f}, {}, 0, 0, 0, 0, 0, &ed, &ed,
+                       Time::getCurrentTime(), {425.f, 200.f},
+                       Time::getCurrentTime(), 0, false);
+      static_cast<Component &>(ed).mouseMove(event);
+      screenshot(ed, "hover2");
+      static_cast<Component &>(ed).mouseExit(event);
+      int tips = 0;
+      for (auto *child : ed.getChildren())
+        if (auto *tip = dynamic_cast<ui::Help *>(child)) {
+          check(tip->getTooltip().isNotEmpty());
+          ++tips;
+        }
+      check(tips == 10);
+    }
+    check(!master.suggestedMoves().empty());
+    for (auto move : master.suggestedMoves())
+      check(std::abs(move.gain) <= 2 && move.frequency != 160 &&
+            move.frequency != 1000 && move.frequency != 16000);
+    auto held = mix.live(true);
+    feed(mix, .02);
+    check(held == mix.live(true));
+
+    float adjust = -6;
+    check(mix.remote(0, adjust, true));
+    MemoryBlock state;
+    drums.getStateInformation(state);
+    {
+      Scope restored;
+      restored.setStateInformation(state.getData(), int(state.getSize()));
+      check(restored.role == 0 && restored.meter.trimDb == -6 &&
+            restored.flat == drums.flat);
+
+      check(restored.refs == drums.refs &&
+            restored.referenceName == "Modern Rock");
+
+      check(!mix.remote(0, adjust, true));
+    }
+    adjust = 0;
+    check(mix.remote(0, adjust, true));
+    std::cout << sr << " Hz passed: " << master.suggestedMoves().size()
+              << " held master moves, queue, manual start and silence"
+              << std::endl;
+  }
+
+  auto saved = mix.refs;
+  check(file.replaceWithText("{\"songs\":{\"broken\":{}}}"));
+
+  master.importFile(file);
+  check(mix.refs == saved);
+  for (auto &song : songs->getProperties()) {
+    auto data = song.value.getProperty("drums", var());
+    data.getDynamicObject()->setProperty("weak", true);
+  }
+  check(file.replaceWithText(JSON::toString(root.get())));
+
+  master.importFile(file);
+  ed.timerCallback();
+  check(ed.suggestedMoves().empty());
+  check(std::isnan(mix.readings()[0].target));
+
+  check(folder.deleteRecursively());
+  std::cout
+      << "Weak stem, import integrity, role, duplicate and trim tests passed"
+      << std::endl;
+}

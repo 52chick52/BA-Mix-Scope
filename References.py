@@ -68,13 +68,13 @@ def engine(model):
     return 'htdemucs_ft' if len(model.models) == 4 else 'htdemucs'
 
 
-def mark_reliability(result, levels, method):
-    # Model agreement is only a warning heuristic. Related models can share errors.
-    for j, role in enumerate(('drums', 'bass', 'other', 'vocals')):
+def mark_reliability(result, method):
+    # Non-specialist outputs have zero weight in the official FT model. They
+    # cannot vote on quality. Quiet parts can be dominated by bleed, so omit
+    # those below about 1.6% of the mix power from automatic recommendations.
+    for role in ('drums', 'bass', 'other', 'vocals'):
         row = result[role]
-        spread = float(np.ptp(levels[:, j]))
-        row.update(engine=method, weak=bool(row['db'] < result['master']['db'] - 24
-                                           or spread > 4.0))
+        row.update(engine=method, weak=bool(row['db'] < result['master']['db'] - 18))
 
 
 def analyse(path, model, status=None):
@@ -108,28 +108,23 @@ def analyse(path, model, status=None):
         raise ValueError("Unsupported separation model")
     # The official htdemucs_ft bag assigns one specialist to each source. Keep only
     # that source's measurements after each pass, avoiding a second song-length
-    # tensor of all four stems. Reuse the other outputs to check level agreement.
-    levels = np.zeros(weights.shape)
+    # tensor of all four stems.
     with torch.inference_mode():
         for i, specialist in enumerate(model.models):
             if status:
                 status(f'{i+1}/{len(model.models)}')
             estimates = apply_model(specialist, mix, split=True, shifts=0, progress=True)[0]
             for j, role in enumerate(roles):
-                stem = estimates[j]
-                values = stem.numpy()
-                rms = np.sqrt(np.einsum('ij,ij->', values, values, dtype=np.float64)
-                              / values.size)
-                if not np.isfinite(rms):
-                    raise ValueError("Invalid separated audio")
-                levels[i, j] = 20 * np.log10(max(rms, 1e-12))
-                if weights[i, j]:
-                    if rms == 0:
-                        result[role] = dict(eq=[0.] * 14, db=-300.)
-                    else:
-                        result[role] = measure((stem * scale).numpy(), rate_out)
-            del values, stem, estimates
-    mark_reliability(result, levels, engine(model))
+                if not weights[i, j]:
+                    continue
+                audio = (estimates[j] * scale).numpy()
+                if not audio.any():
+                    result[role] = dict(eq=[0.] * 14, db=-300.)
+                else:
+                    result[role] = measure(audio, rate_out)
+                del audio
+            del estimates
+    mark_reliability(result, engine(model))
     return result
 
 
@@ -156,7 +151,7 @@ return paths'''
         songs[str(i)] = analyse(path, model)
     target.write_text(json.dumps({'songs': songs}, allow_nan=False))
     subprocess.run(['open', '-R', str(target)], check=True)
-    print("In BA Mix Scope choose Import targets and select this JSON file.")
+    print("In BA Mix Scope 2 choose More > Load library and select this JSON file.")
 
 
 
@@ -176,7 +171,7 @@ def batch(directory):
     if not files:
         progress.write_text('No MP3, WAV, AIFF or FLAC files found.')
         return
-    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-ft-v3'
+    cache = Path.home()/'Library'/'Caches'/'BA Mix Scope'/'htdemucs-ft-v4'
     cache.mkdir(parents=True,exist_ok=True)
     torch.set_num_threads(2)
     songs = {}

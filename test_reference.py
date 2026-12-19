@@ -13,16 +13,14 @@ try:
 except ValueError:
     pass
 
-# A weak source or disagreement between specialists should suppress advice,
-# even when the other stems of the same song are usable.
-levels = np.zeros((4, 4))
-levels[0, 2] = 4.1
-sample = {name: {'db': db} for name, db in
-          [('master', -12), ('drums', -15), ('bass', -21), ('other', -16), ('vocals', -39)]}
-mark_reliability(sample, levels, 'htdemucs_ft')
-assert not sample['drums']['weak'] and not sample['bass']['weak']
-assert sample['other']['weak'] and sample['vocals']['weak']
-assert sample['bass']['engine'] == 'htdemucs_ft'
+# Check the relative quiet-stem gate, including both sides of the cutoff.
+for offset in (0, -20):
+    sample = {name: {'db': db + offset} for name, db in
+              [('master', -12), ('drums', -15), ('bass', -30), ('other', -30.1), ('vocals', -39)]}
+    mark_reliability(sample, 'htdemucs_ft')
+    assert not sample['drums']['weak'] and not sample['bass']['weak']
+    assert sample['other']['weak'] and sample['vocals']['weak']
+    assert sample['bass']['engine'] == 'htdemucs_ft'
 
 if __name__ == "__main__" and "--separate" in __import__("sys").argv:
     import tempfile
