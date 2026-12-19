@@ -1,0 +1,35 @@
+name: Measure reference errors
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/calibrate.yml'
+      - 'measure_calibration.py'
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Prepare measurement tools
+        run: |
+          python -m pip install uv==0.8.22
+          uv pip install --system numpy==1.26.4 soundfile==0.13.1 imageio-ffmpeg demucs==4.0.1 torch==2.2.2+cpu torchaudio==2.2.2+cpu --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+          ln -s "$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')" "$RUNNER_TEMP/ffmpeg"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify public MUSDB18 sample release
+        run: |
+          curl --retry 3 -fsSL https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip -o sample.zip
+          echo '365f66acffc57282e474a4c24b32afec3678258c50b8d45646ac849b0a287df3  sample.zip' | sha256sum -c -
+      - name: Compare estimates with recorded stems
+        run: python measure_calibration.py sample.zip ${{ matrix.part }} 12

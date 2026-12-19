@@ -2,6 +2,7 @@ name: Build Audio Unit
 on:
   push:
     branches: [main]
+    paths-ignore: [".github/workflows/calibrate.yml", "measure_calibration.py"]
   workflow_dispatch:
 permissions:
   contents: read
