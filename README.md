@@ -1,16 +1,18 @@
-# BA Mix Scope 2 for Intel Macs
+# BA Mix Scope 2.1 for Intel Macs
 
 A meter for comparing your buses with the instruments in recorded music. At 0 dB trim it passes audio unchanged. The optional Bus trim controls change gain at your instrument inserts. EQ is always manual.
 
 ![Mix bus after a 20 second test signal](docs/mix-bus.png)
 
-**Keep your old projects.** Version 2 installs alongside the original. Leave BA Mix Scope installed for projects that use it. The new Audio Unit, installer receipt, reference manager and helper have distinct identities. Your old channel strips keep using the old AU. Version 2 does not migrate old trims, routing or settings. Use version 2 on all the buses you want linked together. Avoid two active trims on the same channel.
+**Updating from 2.0?** Install the package and open your project normally. The AU still appears as **BA Mix Scope 2**. Version 2.1 updates that plugin and BA Reference Manager 2 in place. It keeps the original **BA Mix Scope** separate so older projects can keep using that version. Only instances of the same plugin generation can link.
 
-**Keep your references.** Both managers use the same local catalogue. To use the new separation on an existing song, analyse the original audio again in BA Reference Manager 2. An old profile contains measurements only. If you captured the original instead of importing it, capture it again. Rebuild older blends from the new profiles. macOS may ask for capture and browser permissions again.
+**Keep your presets.** Open saved songs or blends in **My references**. Version 2.1 automatically checks existing Reference Manager measurements, including compatible older profiles, without rewriting your presets. On an instrument, hover over the graph to see the adjustment. Use **More → Calibrate instrument targets on this instance** to compare with the original. New imports use the same checks.
+
+**The green line is the average in dB.** Each distinct usable song counts once. The shading shows typical variation. The new checks make EQ advice more conservative in bands where separation is unreliable. Full-mix audio and manual targets get no separation correction. For examples and limits, see [calibration and results](docs/calibration.md).
 
 ## Start with one song
 
-1. Quit Logic, unzip the [BA-Mix-Scope-2-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50483769861/artifacts/17308660173) and open **BA Mix Scope 2.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
+1. Quit Logic, unzip the [BA-Mix-Scope-2-Intel download](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50486887269/artifacts/17309601273) and open **BA Mix Scope 2.pkg**. The package is unsigned. If macOS blocks it, use Privacy & Security → Open Anyway only if you trust this build.
 2. Open a copy of your project. On **Stereo Out**, insert **Audio Units → Bad Actress → BA Mix Scope 2** and select **Mix bus**. Leave this window open during preparation.
 3. Choose **Songs…** for a local MP3, WAV, AIFF or FLAC. You can select several songs together. **Folder** includes supported files in subfolders too. Use recordings you have permission to analyse. Protected streaming tracks are unsupported.
 4. Wait for the loaded count. The first run downloads the local separation engine and four specialist models (about 321 MiB for the weights, plus the runtime). This takes four passes. Allow extra time on Intel Macs. It runs outside the audio callback, but uses CPU, so prepare your references before mixing. Audio stays on your Mac. Unchanged files reuse cached measurements.
@@ -31,7 +33,7 @@ The screenshots show generated test data in a local JUCE host. The marks under t
 
 | Mark | Meaning |
 | --- | --- |
-| Teal | At least 75% of usable targets are within 2 dB of the median in this band. |
+| Teal | At least 75% of usable targets are within 2 dB of the average in this band. |
 | Amber | More variation. No automatic suggestion will be centred here. Nearby filters can still affect it. |
 | Grey | Fewer than two targets. You can compare with one song, but there is no agreement estimate. |
 
@@ -60,17 +62,17 @@ Open **BA Reference Manager 2** in Applications. You can also launch it from **M
 - **YouTube Music** opens your browser. Copy individual song links, then click **Paste song links**. You can paste multiple links together or use **Playlist CSV** with a Google Takeout playlist export containing video IDs. A playlist URL alone cannot supply the track list. Titles are requested from YouTube using the video IDs. If metadata is unavailable, you will see the ID. No account credentials are needed.
 - **Needs audio** stores your shortlist. Links contain no audio or measurements. Use **Attach audio** with the matching recording where permitted. A link alone cannot build a target. You can also capture permitted playback separately. Captures use the name you enter and are not automatically matched to links.
 - **Add audio or folder** measures a batch in the background. Leave the app open. **Import profiles** reuses complete Mix Scope JSON libraries with all five roles and level data. The AU's **More → Load library** still supports partial sets.
-- Under **Ready in Mix Scope**, select the songs, give the collection a name and click **Save blend**. The selection can include earlier blends. Identical measurement records count once. Saving a blend creates a snapshot.
+- Under **Ready in Mix Scope**, select the songs, give the collection a name and click **Save blend**. The selection can include earlier blends. Identical full-mix curves count once. Saving a blend creates a snapshot.
 - In Logic choose **My references** to find the songs and blends. The list refreshes each time you open it. Choose a target to share with the current buses. Adding music to the catalogue leaves the active mix unchanged until you choose it.
 - **Show library** reveals the JSON measurements in Finder under ~/Library/Application Support/BA Mix Scope/References. If Logic cannot see that directory automatically, use **More → Load library** to select a file manually. The manager stores references locally and does not store copies of the audio.
 
 ## Flat target
 
-With a target selected, tick **Flat target**. The reference median at each frequency becomes zero. The shading includes variation within new recordings and the Extra range allowance. Older profiles only have whole-song targets. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
+With a target selected, tick **Flat target**. The reference average at each frequency becomes zero. The shading includes variation within new recordings and the Extra range allowance. Older profiles only have whole-song targets. Amber is live and blue is the held measurement. Lines above zero show relatively more energy than the target and lines below show less. The display clips at ±12 dB. The switch affects only the view.
 
 ## Blends and EQ guidance
 
-Each import replaces the shared selection. Select the whole set at once. Each song has one vote per band. The centre is the median, halfway between two targets for a two-song blend. Within a song louder passages carry more weight. The shading includes the 10th to 90th percentile of level-matched tonal shapes across overlapping eight-second passages, excluding near silence. Across songs it uses the lower quartile of low edges and upper quartile of high edges plus Extra range. A quieter verse widens the range if its tonal balance differs. A simple volume change leaves the shape alone. The 14 numbers on an instrument instance show the completed 20-second average minus the reference median, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ. 
+Each import replaces the shared selection. Select the whole set at once. Each distinct usable song has one vote per band. The centre is the arithmetic mean of the level-matched curves in dB. Within a song louder passages carry more weight. The shading includes the 10th to 90th percentile of level-matched tonal shapes across overlapping eight-second passages, excluding near silence. Across songs it uses the lower quartile of low edges and upper quartile of high edges plus Extra range. A quieter verse widens the range if its tonal balance differs. A simple volume change leaves the shape alone. The 14 numbers on an instrument instance show the completed 20-second average minus the reference average, in dB. A positive EQ suggestion means boost, a negative one means cut. These are starting points for a bell filter in your EQ.
 
 The EQ calculation estimates the combined response of up to three bell filters and selects moves predicted to reduce error outside the target range. Each move is limited to ±2 dB for Mix EQ or ±4 dB for Bus EQ. The centre frequency must also be within 35 dB of the strongest measured band in both the reference and the bus. Apply moves on one bus at a time and remeasure before adjusting Stereo Out. Otherwise you can correct the same issue twice. A 14-band tonal match cannot assess performance, reverb or perceived quality. Compare at matched listening levels and keep only changes that improve the song.
 
@@ -109,17 +111,17 @@ Use one active project and mix-bus instance at a time. Sharing is process-wide. 
 
 ## Verification
 
-The SHA-256 checksum of the unpacked 2.0.0 installer from this build is `54b771c92619b2e011b1752b9e7341afce5a61835d652254c2915b0b338a024c`.
+The SHA-256 checksum of the unpacked 2.1.0 installer from this build is `64348aefdaf45b5ea676cd6c21409db7fd0d5a59d4a0e31e8e08ed2e459b7997`.
 
-The Intel macOS workflow compiles the AU, verifies the installer manifest and new AU identity, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50483769861) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
+The Intel macOS workflow compiles the AU, checks a mixed-generation Manager blend and a saved 2.0 processor state, verifies the installer manifest and new AU identity, checks the architecture and ad hoc signature, installs the package, runs Apple's auval and tests 500 stereo blocks at 48 kHz. It checks Core Media conversion and stereo WAV readback with generated samples, plus the playlist split and silence timeout. It also tests local separation on generated audio including MP3 folder import. See the [macOS build log](https://github.com/52chick52/BA-Mix-Scope/actions/runs/50486887269) for results. The workflow does not record live system playback, run Logic, exercise Finder dialogs or benchmark CPU on a 2018 MacBook Pro. JUCE and the optional separation tools have their own licences.
 
 ## Reading the new comparisons
 
-Reanalyse older references to add these comparisons. After Measure finishes, **Stereo width** shows the percentage of energy in the stereo difference signal. Mono reads zero. Check a wide mix in mono before adding width. **Peak / RMS** averages how far peaks rise above the average level in short windows, weighted by energy. Higher readings can reflect stronger drum hits, sparser playing or less limiting. They cannot reveal a compressor setting. Compare similar parts of songs and audition small changes.
+Only references missing the width or peak data need reanalysis for these two comparisons. After Measure finishes, **Stereo width** shows the percentage of energy in the stereo difference signal. Mono reads zero. Check a wide mix in mono before adding width. **Peak / RMS** averages how far peaks rise above the average level in short windows, weighted by energy. Higher readings can reflect stronger drum hits, sparser playing or less limiting. They cannot reveal a compressor setting. Compare similar parts of songs and audition small changes.
 
 The automated EQ test applies known bell boosts and cuts to generated tones and checks whether the suggestions bring them closer to the original. The separation test checks that the expected outputs are produced. Neither establishes the accuracy of individual instrument levels in commercial music. Guitar targets include other accompaniment. Treat small differences as listening prompts.
 
 ### Repeatable tests
 
-- [Separation results and limitations](docs/accuracy.md) compare the new and original engines.
-- The extra editor test under `tests` generates the example screenshots. It runs the actual processor with simulated stereo playback at 44.1, 48 and 96 kHz. It exercises the Measure controls, EQ limits, agreement, queue, silence, recall, invalid imports, weak sources and duplicate trims. To build it separately with JUCE 8.0.6, configure the `tests` folder in CMake with `JUCE_ROOT` pointing to the JUCE source directory. Build and run the ScopeTest target. This is optional developer tooling.
+- [2.1 calibration results](docs/calibration.md) include frequency-level measurements, EQ tests and limitations. The [2.0 separation check](docs/accuracy.md) describes the earlier ten-song study.
+- The editor test under `tests` generates the example screenshots. It runs the actual processor with simulated stereo playback at 44.1, 48 and 96 kHz. It exercises the Measure controls, EQ limits, agreement, queue, silence, recall, invalid imports, weak sources and duplicate trims. To build it separately with JUCE 8.0.6, configure the `tests` folder in CMake with `JUCE_ROOT` pointing to the JUCE source directory. Build and run the ScopeTest target. This is optional developer tooling.
