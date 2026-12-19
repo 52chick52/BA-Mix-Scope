@@ -1,4 +1,5 @@
 #include "../Plugin.cpp"
+#include "BalanceTest.h"
 #include "LegacyTest.h"
 #include <iostream>
 #undef check
@@ -19,6 +20,7 @@ void screenshot(Editor &ed, String name) {
 }
 int main(int argc, char **argv) {
   ScopedJuceInitialiser_GUI gui;
+  check(checkBusBalance());
   {
     Scope saved;
     Editor restored(saved);
@@ -235,6 +237,55 @@ int main(int argc, char **argv) {
     check(master.suggestedMoves().size() <= 3);
     if (sr == 48000) {
       screenshot(master, "master2");
+      ComboBox *selector = nullptr;
+      for (auto *child : master.getChildren())
+        if (child->getName() == "Balance target")
+          selector = dynamic_cast<ComboBox *>(child);
+      check(selector && selector->isVisible());
+      auto prior = master.targetCurve();
+      auto previousEQ = master.bandCorrections();
+      selector->setSelectedId(2, sendNotificationSync);
+      auto linked = mix.readings();
+      check(mix.levelMode == Scope::denseRock && mix.useK);
+      check(mix.usableLevels[0].size() >= 4 && mix.overlap == 100);
+      check(std::isfinite(linked[0].target) && std::isfinite(linked[1].target));
+      check(std::abs(linked[0].target + linked[1].target) < .001f);
+      check(prior == master.targetCurve() &&
+            previousEQ == master.bandCorrections());
+      {
+        Scope guitars, vocals;
+        guitars.role = 2;
+        vocals.role = 3;
+        for (auto *group : {&guitars, &vocals}) {
+          group->sync();
+          group->prepareToPlay(sr, 128);
+        }
+        for (int i = 0; i < mix.durationFrames(); ++i) {
+          feed(drums, .08);
+          feed(bass, .055);
+          feed(guitars, .087);
+          feed(vocals, .096);
+        }
+        master.timerCallback();
+        screenshot(master, "dense23");
+        auto rows = mix.readings();
+        check(std::isfinite(rows[3].live));
+        float before = rows[3].live;
+        float trim = -4;
+        check(mix.remote(3, trim, true));
+        check(std::abs(mix.readings()[3].live - before + 3) < .001f);
+      }
+      MemoryBlock state;
+      mix.getStateInformation(state);
+      selector->setSelectedId(1, sendNotificationSync);
+      {
+        Scope recalled;
+        recalled.setStateInformation(state.getData(), int(state.getSize()));
+        check(recalled.levelMode == Scope::denseRock &&
+              recalled.refs[4].size() == 5);
+        check(!std::isfinite(mix.readings()[0].target));
+      }
+      master.timerCallback();
       drums.flat = true;
       ed.timerCallback();
       screenshot(ed, "drum2");

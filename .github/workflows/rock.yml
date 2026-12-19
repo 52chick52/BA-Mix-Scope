@@ -1,9 +1,6 @@
 name: Measure dense rock passages
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['measure_rock.py']
 permissions:
   contents: read
 jobs:

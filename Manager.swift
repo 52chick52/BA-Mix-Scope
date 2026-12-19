@@ -11,6 +11,8 @@ struct BandData: Codable, Equatable {
     var crest: Double? = nil
     var engine: String? = nil
     var weak: Bool? = nil
+    var activeKDb: Double? = nil
+    var denseKDb: Double? = nil
 }
 typealias Song = [String: BandData]
 struct Library: Codable {
@@ -113,6 +115,8 @@ struct SavedProfile: Codable {
                     data.crest = row.crest
                     data.engine = row.engine
                     data.weak = row.weak
+                    data.activeKDb = row.activeKDb
+                    data.denseKDb = row.denseKDb
                 }
                 song[roles[k]] = data
             }
@@ -160,8 +164,13 @@ struct Store {
                 // Align with the AU's per-song vote. Prefer a specialist
                 // reanalysis when a legacy profile describes the same mix.
                 let id = seen[key] ?? String(result.songs.count)
-                if let current = result.songs[id],
-                    current["drums"]?.engine == "htdemucs_ft" || song["drums"]?.engine != "htdemucs_ft" {continue}
+                func rank(_ row: Song) -> Int {
+                    let specialist = row["drums"]?.engine == "htdemucs_ft"
+                    let dense = row.values.allSatisfy { $0.denseKDb != nil }
+                    let active = row["master"]?.activeKDb != nil
+                    return (specialist ? 4 : 0) + (dense ? 2 : 0) + (active ? 1 : 0)
+                }
+                if let current = result.songs[id], rank(current) >= rank(song) {continue}
                 seen[key] = id
                 result.songs[id] = song
                 result.titles?[id] = lib.titles?[k] ?? name(file)
@@ -196,6 +205,8 @@ func selfTest(export:URL? = nil) throws {
     // Keep the offline engine and low-level warning intact through AU saves and blends.
     song["drums"]?.engine = "htdemucs_ft"
     song["drums"]?.weak = true
+    song["drums"]?.activeKDb = -9.75
+    song["drums"]?.denseKDb = -8.5
     profile.details = [[song["drums"]!],[],[],[],[]]
     let upgraded = try profile.convert()
     precondition(upgraded.songs["0"] == song)
@@ -206,7 +217,8 @@ func selfTest(export:URL? = nil) throws {
     let result = try store.read(blend)
     precondition(result.songs.count == 2 && files[0] != files[1])
     precondition(result.songs.values.allSatisfy {
-        $0["drums"]?.engine == "htdemucs_ft" && $0["drums"]?.weak == true
+        $0["drums"]?.engine == "htdemucs_ft" && $0["drums"]?.weak == true &&
+        $0["drums"]?.activeKDb == -9.75 && $0["drums"]?.denseKDb == -8.5
     })
     // A mixed legacy/FT blend will be opened by the actual AU processor in CI.
     var legacy = Song()
@@ -215,6 +227,14 @@ func selfTest(export:URL? = nil) throws {
     }
     var ft = a
     ft["drums"]?.weak = false
+    ft["drums"]?.denseKDb = nil
+    var dense = ft
+    for role in ["master","drums","bass","other","vocals"] {
+        dense[role]?.denseKDb = -8.5
+    }
+    let denseFiles = try store.publish(Library(songs:["0":ft,"1":dense]))
+    let preferred = try store.read(store.combine(denseFiles + denseFiles,"Dense"))
+    precondition(preferred.songs.count == 1 && preferred.songs["0"] == dense)
     var duplicate = legacy
     duplicate["master"] = ft["master"]
     let mixedFiles = try store.publish(Library(songs:["0":duplicate,"1":ft,"2":legacy]))

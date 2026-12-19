@@ -15,7 +15,7 @@ class Editor : public AudioProcessorEditor, private Timer {
     until = Time::getMillisecondCounter() + 5500;
     repaint();
   }
-  ComboBox roles;
+  ComboBox roles, balanceMode;
   TextButton folder{"Folder"}, library{"Load library"};
   Curve lo{}, hi{}, mid{}, corrections{};
   int checked = 0;
@@ -201,6 +201,20 @@ public:
       repaint();
     };
     mine.onClick = [this] { browse(); };
+    addChildComponent(balanceMode);
+    balanceMode.setName("Balance target");
+    balanceMode.addItemList({"My refs", "Dense rock", "Dense refs"}, 1);
+    balanceMode.setTooltip(
+        "Balance only. My refs uses your library. Dense rock "
+        "uses a built-in hard rock target. Dense refs uses "
+        "the busiest passages of newly analysed songs. "
+        "Your EQ reference stays the same.");
+    balanceMode.onChange = [this] {
+      const ScopedLock lock(p.stateLock);
+      p.levelMode = jlimit(0, 2, balanceMode.getSelectedId() - 1);
+      p.notifySettings();
+      repaint();
+    };
     for (int i = 0; i < 4; i++) {
       auto &f = faders[i];
       addChildComponent(f);
@@ -261,6 +275,7 @@ public:
             if (!obj)
               return;
             obj->removeProperty("role");
+            obj->removeProperty("levelMode");
             obj->removeProperty("send");
             obj->removeProperty("flat");
             obj->removeProperty("showLive");
@@ -291,6 +306,12 @@ public:
       addAndMakeVisible(c);
     restart.onClick = [this] {
       const ScopedLock lock(p.stateLock);
+      if (p.role == 4) {
+        const ScopedLock guard(p.network->mutex);
+        for (auto *m : p.network->meters)
+          if (m->source.load() < 4)
+            ++m->resetId;
+      }
       p.resetMeasurement(true);
       syncReading();
       repaint();
@@ -459,11 +480,16 @@ public:
             std::find(incoming[4].begin(), incoming[4].end(), row[4]);
         if (duplicate != incoming[4].end()) {
           int idx = int(duplicate - incoming[4].begin());
-          if (meta[0][idx].getProperty("engine", "").toString() ==
-                  "htdemucs_ft" ||
-              song.value.getProperty("drums", var())
-                      .getProperty("engine", "")
-                      .toString() != "htdemucs_ft")
+          auto rank = [](const var &drums, const var &master) {
+            return (drums.getProperty("engine", "").toString() == "htdemucs_ft"
+                        ? 4
+                        : 0) +
+                   2 * int(number(master.getProperty("denseKDb", var()))) +
+                   int(number(master.getProperty("activeKDb", var())));
+          };
+          if (rank(meta[0][idx], meta[4][idx]) >=
+              rank(song.value.getProperty("drums", var()),
+                   song.value.getProperty("master", var())))
             continue;
           for (int k = 0; k < 5; ++k) {
             auto part = song.value.getProperty(names[k], var());
@@ -554,6 +580,8 @@ public:
     roles.setSelectedId(p.role + 1, dontSendNotification);
     send.setToggleState(p.send, dontSendNotification);
     send.setVisible(p.role != 4);
+    balanceMode.setVisible(p.role == 4);
+    balanceMode.setSelectedId(p.levelMode + 1, dontSendNotification);
     updateBandHelp();
     margin.setValue(p.margin, dontSendNotification);
     refreshFaders();
@@ -585,8 +613,9 @@ public:
     restart.setBounds(18, 361, 139, 35);
     margin.setBounds(690, 364, 187, 29);
     send.setBounds(676, 496, 188, 25);
+    balanceMode.setBounds(157, 491, 136, 24);
     for (int i = 0; i < 4; ++i)
-      faders[i].setBounds(636, 519 + 28 * i, 226, 26);
+      faders[i].setBounds(636, 536 + 24 * i, 226, 24);
   }
   int helpRole = -1;
   void updateBandHelp() {
@@ -595,12 +624,11 @@ public:
     helpRole = p.role;
     String desc =
         p.role == 4
-            ? "Balance compares at least two linked groups with the same "
-              "groups "
-              "in the reference. Leave Logic faders at unity for insert trims. "
-              "For "
-              "fader readings, use a unity post-fader send to a silent aux and "
-              "enable On post-fader aux there."
+            ? "Play a full chorus. Balance follows up to 20 seconds. "
+              "Measure restarts it. Dense modes compare overlapping parts. "
+              "Numbers are relative to the linked groups. Green is within the "
+              "middle half of the songs or 1 dB of target. Pre-fader includes "
+              "Bus trim and misses changes after the insert."
             : "Numbers show your 20 second average minus the green line, in "
               "dB. "
               "IN means inside the shading or on its edge. CUT means above the "

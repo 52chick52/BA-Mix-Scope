@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>Manager</string>
 <key>CFBundleName</key><string>BA Reference Manager 2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>22</string>
-<key>CFBundleShortVersionString</key><string>2.2.0</string>
+<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleShortVersionString</key><string>2.3.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSAppleEventsUsageDescription</key><string>Detect changes in the selected browser’s active YouTube tab during playlist capture.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Record permitted system playback for local reference analysis.</string>

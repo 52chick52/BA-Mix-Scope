@@ -112,8 +112,8 @@ inline void Editor::paint(Graphics &g) {
     box(g, 20 + i * 6, 30 - h / 2, 4, h, i == 2 ? blue : mint, 2);
   }
   text(g, "MIX SCOPE", 59, 10, 118, 40, ink, 21, true);
-  box(g, 175, 19, 22, 22, well, 6);
-  text(g, "2", 175, 19, 22, 22, mint, 15, true, centre);
+  box(g, 172, 19, 33, 22, well, 6);
+  text(g, "2.3", 172, 19, 33, 22, mint, 14, true, centre);
   box(g, 16, 60, 864, 290, panel, 12);
   String title = usable  ? p.referenceName.isNotEmpty() ? p.referenceName
                                                         : "Measured target"
@@ -298,20 +298,38 @@ inline void Editor::paint(Graphics &g) {
     auto fmt = [](float d) {
       return std::isfinite(d) ? String(d, 1) + " dB" : String("--");
     };
-    text(g, "Balance", 33, 491, 98, 33, ink, 17, true);
-    text(g, "Source", 177, 491, 98, 33, muted, 13, true);
-    text(g, "Yours", 283, 491, 94, 33, muted, 13, true);
-    text(g, "Target", 373, 491, 94, 33, muted, 13, true);
-    text(g, "Difference", 463, 491, 164, 33, muted, 13, true);
-    text(g, "Bus trim   /   changes audio", 636, 491, 228, 33, muted, 13, true);
+    text(g, "Balance", 33, 488, 98, 29, ink, 17, true);
+    bool dense = p.levelMode != Scope::library;
+    int linked = int(std::count_if(rows.begin(), rows.end(),
+                                   [](auto row) { return row.count == 1; }));
+    bool missing =
+        p.levelMode == Scope::denseLibrary && p.usableLevels[0].empty();
+    String mode = p.useK ? "K-weighted" : "RMS";
+    if (dense) {
+      mode += "    /    " + String(int(p.usableLevels[0].size())) + " songs";
+      if (p.levelMode == Scope::denseLibrary)
+        mode += " of " + String(int(p.masters.size()));
+    }
+    text(g, missing ? String("Reanalyse songs for Dense refs") : mode, 306, 489,
+         279, 27, missing ? amber : mint, 13, true);
+    text(g,
+         dense ? String(p.overlap / 5.f, 1) + " s together   /   20 s live"
+               : "Live   /   20 s rolling",
+         580, 489, 281, 27, muted, 13, false, right);
+    text(g, "Instrument", 33, 514, 122, 22, muted, 13, true);
+    text(g, "Source", 177, 514, 98, 22, muted, 13, true);
+    text(g, "Yours", 283, 514, 94, 22, muted, 13, true);
+    text(g, "Target", 373, 514, 94, 22, muted, 13, true);
+    text(g, "vs target", 463, 514, 164, 22, muted, 13, true);
+    text(g, "Bus trim   /   changes audio", 636, 514, 228, 22, muted, 13, true);
     const char *names[] = {"Drums", "Bass", "Guitars / other", "Vocals"};
     for (int i = 0; i < 4; ++i) {
       auto row = rows[i];
-      int y = 519 + 28 * i;
+      int y = 536 + 24 * i;
       if (i % 2 == 0)
-        box(g, 24, y, 848, 26, well.withAlpha(.66f), 5);
+        box(g, 24, y, 848, 24, well.withAlpha(.66f), 5);
       auto label = [&](String t, int x, int w, Colour c) {
-        text(g, t, x, y, w, 26, c, 14);
+        text(g, t, x, y, w, 24, c, 14);
       };
       label(names[i], 33, 139, ink);
       label(!row.count      ? "No link"
@@ -326,17 +344,21 @@ inline void Editor::paint(Graphics &g) {
           !p.usableLevels[i].empty() &&
           std::none_of(p.usableLevels[i].begin(), p.usableLevels[i].end(),
                        [](float v) { return std::isfinite(v); });
-      if (std::isfinite(d))
-        label(std::abs(d) < .05f
-                  ? "Even"
-                  : String(std::abs(d), 1) + (d > 0 ? " dB high" : " dB low"),
-              463, 165, std::abs(d) < 1 ? mint : amber);
-      else
-        label(row.count > 1         ? "Duplicate"
-              : !row.count          ? "Choose role on bus"
-              : weak                ? "Weak stem"
-              : p.levels[i].empty() ? "Load songs"
-                                    : "Need 2+ valid buses",
+      if (std::isfinite(d)) {
+        bool inside = row.live >= row.lower && row.live <= row.upper;
+        label(signedDb(d) + " dB   " +
+                  (inside ? "In range" : (d > 0 ? "Above" : "Below")),
+              463, 168, inside ? mint : amber);
+      } else
+        label(row.multipleMixes                        ? "Multiple mix buses"
+              : row.count > 1                          ? "Duplicate"
+              : !row.count                             ? "Choose role on bus"
+              : missing                                ? "No dense target"
+              : weak                                   ? "Weak stem"
+              : p.usableLevels[i].empty()              ? "Load songs"
+              : !row.signal                            ? "Waiting for audio"
+              : dense && linked >= 2 && p.overlap < 10 ? "Play together"
+                                                       : "Need 2+ valid buses",
               463, 168, weak ? amber : muted);
       if (!faders[i].isVisible())
         label(row.post    ? "Use Logic fader"

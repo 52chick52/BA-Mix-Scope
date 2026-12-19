@@ -1,8 +1,10 @@
 #include "Balance.h"
+#include "BusMeter.h"
 #include "Calibration.h"
 #include "Character.h"
 #include "Fit.h"
 #include "Measurement.h"
+#include "RockLevels.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,7 +17,9 @@ struct Meter {
   std::function<void()> changed;
   std::atomic<bool> post{false};
   std::atomic<int> source{-1};
-  std::atomic<float> power{0};
+  balance::BusMeter history;
+  std::atomic<float> power{0}, kPower{0};
+  std::atomic<unsigned> resetId{1}, publishedId{0};
   std::atomic<unsigned> stamp{0};
 };
 using Details = std::array<Array<var>, 5>;
@@ -66,6 +70,7 @@ public:
   }
   SharedResourcePointer<Network> network;
   Meter meter;
+  unsigned historyId = 0;
   balance::Levels levels;
   Details details;
   String referenceName;
@@ -103,10 +108,10 @@ public:
     const ScopedLock guard(network->mutex);
     if (meter.source.load() != role || meter.post.load() != send) {
       meter.trimDb = 0;
-      meter.power = 0;
+      meter.post = send;
+      meter.source = role;
+      ++meter.resetId;
     }
-    meter.post = send;
-    meter.source = role;
   }
 
   // Control only a unique instrument insert. Never change a silent monitor
@@ -138,6 +143,11 @@ public:
   }
   balance::Levels usableLevels;
   int levelVersion = -1;
+  enum LevelMode { library, denseRock, denseLibrary };
+  int levelMode = library, cachedMode = -1;
+  bool useK = false;
+  int overlap = 0;
+
   // Original Manager measurements contain aligned stem/master levels. Only
   // those legacy rows can safely be inferred to have used standard HTDemucs.
   bool aligned(int group, int song) const {
@@ -175,22 +185,136 @@ public:
     notifySettings();
   }
   struct Row {
-    float live = NAN, target = NAN;
-    bool post = false;
+    float live = NAN, target = NAN, lower = NAN, upper = NAN;
+    bool post = false, signal = false, multipleMixes = false;
     int count = 0;
   };
+  void prepareLevels() {
+    if (levelVersion == version && levelMode == cachedMode)
+      return;
+    cachedMode = levelMode;
+    levelVersion = version;
+    useK = true;
+    usableLevels = {};
+    if (levelMode == denseRock) {
+      for (const auto &song : balance::rockLevels)
+        for (int i = 0; i < 4; ++i)
+          usableLevels[i].push_back(song[i]);
+      return;
+    }
+    auto level = [&](int i, int k, const char *key) {
+      auto v =
+          k < details[i].size() ? details[i][k].getProperty(key, var()) : var();
+      if ((v.isDouble() || v.isInt() || v.isInt64()) &&
+          std::isfinite(float(v)) && std::abs(float(v)) < 500)
+        return float(v);
+      return float(NAN);
+    };
+    if (levelMode == denseLibrary) {
+      // Keep all four parts together. Never substitute a whole-song
+      // estimate or a different recording for a missing dense passage.
+      for (int k = 0; k < int(masters.size()); ++k) {
+        std::array<float, 4> song{};
+        bool valid = true;
+        for (int i = 0; i < 4; ++i) {
+          song[i] = level(i, k, "denseKDb");
+          valid &= aligned(i, k) && !weak(i, k) && std::isfinite(song[i]);
+        }
+        if (valid)
+          for (int i = 0; i < 4; ++i)
+            usableLevels[i].push_back(song[i]);
+      }
+      return;
+    }
+    usableLevels = levels;
+    auto weighted = levels;
+    bool any = false, complete = true;
+    for (int i = 0; i < 4; ++i) {
+      for (int k = 0; k < int(usableLevels[i].size()); ++k) {
+        if (weak(i, k)) {
+          usableLevels[i][k] = weighted[i][k] = NAN;
+          continue;
+        }
+        any = true;
+        weighted[i][k] = level(i, k, "activeKDb");
+        complete &= std::isfinite(weighted[i][k]);
+      }
+    }
+    // Keep one convention across the entire blend, including legacy songs.
+    useK = any && complete;
+    if (useK)
+      usableLevels = std::move(weighted);
+  }
+  // Require simultaneous activity in the linked roles. The running average
+  // follows the latest 20 seconds so a vocal break cannot pull vocals down
+  // or compare a sung chorus against a separate instrumental passage.
+  int sharedLevels(const std::array<Meter *, 4> &sources,
+                   const std::array<Row, 4> &rows, std::array<float, 4> &live) {
+    std::array<balance::RecentPowers::Frames, 4> powers{};
+    std::array<double, 4> gate{}, sum{};
+    int roles = 0, count = 100;
+    live.fill(NAN);
+    for (int i = 0; i < 4; ++i) {
+      if (!sources[i])
+        continue;
+      if (rows[i].multipleMixes || rows[i].count != 1 || !rows[i].signal)
+        return 0;
+      ++roles;
+      int n = sources[i]->history.recent.read(powers[i]);
+      count = jmin(count, n);
+      int used = 0;
+      for (int k = 0; k < n; ++k)
+        if (powers[i][k] > 1e-10f) {
+          gate[i] += powers[i][k];
+          ++used;
+        }
+      if (!used)
+        return 0;
+      gate[i] = std::max(1e-10, gate[i] * .1 / used);
+    }
+    if (roles < 2)
+      return 0;
+    int together = 0;
+    for (int k = 0; k < count; ++k) {
+      bool activeFrame = true;
+      for (int i = 0; i < 4; ++i)
+        if (sources[i] && powers[i][k] < gate[i])
+          activeFrame = false;
+      if (activeFrame) {
+        ++together;
+        for (int i = 0; i < 4; ++i)
+          sum[i] += powers[i][k];
+      }
+    }
+    if (together >= 10)
+      for (int i = 0; i < 4; ++i)
+        if (sources[i]) {
+          float trim = rows[i].post ? 0.f : sources[i]->trimDb.load();
+          live[i] = float(10. * std::log10(sum[i] / together)) + trim;
+        }
+    return together;
+  }
   std::array<Row, 4> readings() {
     std::array<Row, 4> rows{};
+    std::array<Meter *, 4> sources{};
     const ScopedLock guard(network->mutex);
     auto now = Time::getMillisecondCounter();
+    prepareLevels();
+    int mixCount = 0;
     auto db = [&](Meter *m) {
-      float v = m->power.load();
-      return now - m->stamp.load() < 750 && v > 1e-8f ? 10.f * std::log10(v)
-                                                      : float(NAN);
+      if (m->publishedId.load() != m->resetId.load() ||
+          int32(now - m->stamp.load()) >= 750)
+        return float(NAN);
+      float power = useK ? m->kPower.load() : m->power.load();
+      // The stored history precedes this instance's own linear gain.
+      // Applying its current dB once makes the meter track trim changes
+      // without retaining several seconds of the previous gain.
+      float trim = m->post.load() ? 0.f : m->trimDb.load();
+      return power > 0 ? 10.f * std::log10(power) + trim : float(NAN);
     };
-
     for (auto *m : network->meters) {
       int i = m->source.load();
+      mixCount += i == 4;
       if (i < 0 || i >= 4)
         continue;
       auto &row = rows[i];
@@ -199,26 +323,27 @@ public:
         continue;
       if (!row.post && post)
         row = Row{};
+      sources[i] = m;
       row.post = post;
       row.live = db(m);
       ++row.count;
     }
 
     std::array<float, 4> live{}, target{};
-    for (int i = 0; i < 4; i++)
-      live[i] = rows[i].count == 1 ? rows[i].live : float(NAN);
-    if (levelVersion != version) {
-      usableLevels = levels;
-      for (int i = 0; i < 4; ++i)
-        for (int k = 0; k < int(usableLevels[i].size()); ++k)
-          if (weak(i, k))
-            usableLevels[i][k] = NAN;
-      levelVersion = version;
+    for (int i = 0; i < 4; ++i) {
+      auto &row = rows[i];
+      row.multipleMixes = mixCount > 1;
+      row.signal = std::isfinite(row.live);
+      live[i] = row.count == 1 && !row.multipleMixes ? row.live : float(NAN);
     }
-    balance::relative(usableLevels, live, target);
+    overlap = levelMode != library ? sharedLevels(sources, rows, live) : 0;
+    std::array<float, 4> lower{}, upper{};
+    balance::relative(usableLevels, live, target, &lower, &upper);
     for (int i = 0; i < 4; i++) {
       rows[i].live = live[i];
       rows[i].target = target[i];
+      rows[i].lower = lower[i];
+      rows[i].upper = upper[i];
     }
     return rows;
   }
@@ -289,16 +414,33 @@ public:
     requested = meter.trimDb.load();
     gain.reset(s, 0.025);
     gain.setCurrentAndTargetValue(Decibels::decibelsToGain(requested));
-    meter.power = 0;
+    meter.history.prepare(s);
+    ++meter.resetId;
     pos = 0;
     tail.store(head.load());
     for (int i = 0; i < N; i++)
       win[i] =
           0.5f - 0.5f * std::cos(2 * MathConstants<float>::pi * i / (N - 1));
   }
-  void releaseResources() override {}
+  void releaseResources() override { ++meter.resetId; }
   void processBlock(AudioBuffer<float> &a, MidiBuffer &) override {
+    auto resetId = meter.resetId.load();
     int source = meter.source.load();
+    if (source >= 0 && source < 4 && a.getNumChannels() && a.getNumSamples()) {
+      ScopedNoDenormals noDenormals;
+      auto &history = meter.history;
+      auto now = Time::getMillisecondCounter();
+      if (historyId != resetId || now - meter.stamp.load() >= 750) {
+        history.reset();
+        historyId = resetId;
+      }
+      history.process(a.getArrayOfReadPointers(), jmin(2, a.getNumChannels()),
+                      a.getNumSamples());
+      meter.power = history.rmsPower;
+      meter.kPower = history.kPower;
+      meter.stamp = now;
+      meter.publishedId = resetId;
+    }
     if (source >= 0 && source < 4 && !meter.post.load()) {
       float goal = meter.trimDb.load();
       if (goal != requested) {
@@ -310,18 +452,6 @@ public:
     } else if (requested != 0 || gain.isSmoothing()) {
       requested = 0;
       gain.setCurrentAndTargetValue(1.f);
-    }
-    if (source >= 0 && source < 4 && a.getNumChannels() && a.getNumSamples()) {
-      float power = 0;
-      for (int c = 0; c < a.getNumChannels(); c++) {
-        auto rms = a.getRMSLevel(c, 0, a.getNumSamples());
-        power += rms * rms / a.getNumChannels();
-      }
-      float old = meter.power.load();
-      meter.power.store(old +
-                        float(1 - std::exp(-a.getNumSamples() / (2.0 * sr))) *
-                            (power - old));
-      meter.stamp.store(Time::getMillisecondCounter());
     }
     if (!active.load() || a.getNumChannels() == 0)
       return;
@@ -403,6 +533,7 @@ public:
     pull();
     DynamicObject::Ptr o = new DynamicObject();
     o->setProperty("role", role);
+    o->setProperty("levelMode", levelMode);
     o->setProperty("referenceName", referenceName);
     o->setProperty("margin", margin);
     o->setProperty("calibrated", calibrated);
@@ -483,11 +614,13 @@ public:
     if (!v.isObject())
       return;
     role = jlimit(0, 4, int(v.getProperty("role", 0)));
+    levelMode = jlimit(0, 2, int(v.getProperty("levelMode", 0)));
     calibrated = bool(v.getProperty("calibrated", true));
     send = bool(v.getProperty("send", false));
     flat = bool(v.getProperty("flat", false));
     showLive = bool(v.getProperty("showLive", true));
     resetMeasurement(false);
+    ++meter.resetId;
     sync();
     float restored = float(v.getProperty("trimDb", 0));
     meter.trimDb = role < 4 && !send && std::isfinite(restored)

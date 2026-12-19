@@ -69,7 +69,9 @@ std::vector<Move> suggest(const Curve &hz, const Curve &live, const Curve &low,
 namespace balance {
 inline double frequency(int x) { return 40. * std::pow(400., (x - 65) / 720.); }
 inline int relative(const Levels &levels, std::array<float, 4> &live,
-                    std::array<float, 4> &target) {
+                    std::array<float, 4> &target,
+                    std::array<float, 4> *lower = nullptr,
+                    std::array<float, 4> *upper = nullptr) {
   target.fill(NAN);
   float sum = 0;
   int count = 0;
@@ -118,10 +120,28 @@ inline int relative(const Levels &levels, std::array<float, 4> &live,
       for (size_t k = 0; k < indices.size(); k++)
         values[k] = levels[i][indices[k]] - centres[k];
       target[i] = median(values);
+      if (lower && upper) {
+        std::sort(values.begin(), values.end());
+        auto quartile = [&](float fraction) {
+          float pos = fraction * (values.size() - 1);
+          size_t k = size_t(pos);
+          return values[k] +
+                 (pos - k) *
+                     (values[std::min(k + 1, values.size() - 1)] - values[k]);
+        };
+        // Leave room for ordinary variation and small separation errors.
+        (*lower)[i] = std::min(target[i] - 1.f, quartile(.25f));
+        (*upper)[i] = std::max(target[i] + 1.f, quartile(.75f));
+      }
       ref += target[i];
     }
-  for (auto &v : target)
-    v -= ref / count;
+  for (int i = 0; i < 4; ++i) {
+    target[i] -= ref / count;
+    if (lower && upper && std::isfinite(target[i])) {
+      (*lower)[i] -= ref / count;
+      (*upper)[i] -= ref / count;
+    }
+  }
   return count;
 }
 } // namespace balance
